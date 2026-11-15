@@ -9,8 +9,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
   if (denied) return denied;
   try {
     const { projectId } = await params;
-    const { description } = adminChangeSchema.parse(await readJson(req));
-    return NextResponse.json({ project: await openChangeRequest(projectId, description) });
+    return NextResponse.json({ project: await openChangeRequest(projectId, adminChangeSchema.parse(await readJson(req))) });
   } catch (err) {
     return siteProjectErrorResponse("POST /api/admin/projects/:projectId/changes", err);
   }

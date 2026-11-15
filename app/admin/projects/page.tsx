@@ -1543,6 +1543,8 @@ function ChangeRequests({
   const canRaise = project.status === "APPROVED" || project.status === "IN_PROGRESS";
   const [open, setOpen] = useState(false);
   const [description, setDescription] = useState("");
+  const [openRows, setOpenRows] = useState<AdminLine[]>([newAdminLine(0)]);
+  const [openFee, setOpenFee] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1576,8 +1578,10 @@ function ChangeRequests({
   }
 
   async function openRequest() {
-    if (await post("changes", { description })) {
+    if (await post("changes", { description, lines: validAdminLines(openRows), labourFeePKR: Number(openFee) || 0 })) {
       setDescription("");
+      setOpenRows([newAdminLine(0)]);
+      setOpenFee("");
       setOpen(false);
     }
   }
@@ -1616,15 +1620,23 @@ function ChangeRequests({
             placeholder="For example: a bigger battery, one more panel row, a longer cable run"
             className={`${FIELD} mt-1.5`}
           />
-          <p className="mt-1 text-xs text-stone-500">The labour head will add the extra items and prices. The approved quotation stays as it is.</p>
-          <div className="mt-2 flex gap-2">
+          <p className="mt-3 text-sm font-medium text-stone-700">Items (optional)</p>
+          <p className="mb-1.5 text-xs text-stone-500">Enter them yourself if you already know them. Leave empty to ask the labour head to enter them. The approved quotation stays as it is.</p>
+          <AdminLineRows rows={openRows} onChange={setOpenRows} idPrefix="open" />
+          {validAdminLines(openRows).length > 0 && (
+            <div className="mt-2">
+              <label htmlFor="openChangeFee" className="text-xs font-medium text-stone-600">Labour head extra fee (Rs)</label>
+              <input id="openChangeFee" inputMode="decimal" value={openFee} onChange={(e) => setOpenFee(digitsOnly(e.target.value))} className={`${FIELD} mt-1 sm:!w-48`} />
+            </div>
+          )}
+          <div className="mt-3 flex gap-2">
             <button
               type="button"
               disabled={busy || description.trim().length < 3}
               onClick={() => void openRequest()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
             >
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />} Send to labour head
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />} {validAdminLines(openRows).length > 0 ? "Open for review" : "Send to labour head"}
             </button>
             <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-700 hover:bg-stone-100">
               Cancel
@@ -1677,10 +1689,13 @@ function ChangeItem({
   const [customerExtra, setCustomerExtra] = useState(change.customerExtraPKR === null ? "" : String(change.customerExtraPKR));
   const [agreed, setAgreed] = useState(false);
   const [note, setNote] = useState("");
+  const [extraRows, setExtraRows] = useState<AdminLine[]>([]);
+  const extraLines = validAdminLines(extraRows);
 
-  const materialsDelta = sumChangeLinesPKR(
-    change.lines.map((l) => ({ kind: l.kind, quantity: Number(draft[l.id]?.qty) || 0, unitPricePKR: Number(draft[l.id]?.price) || 0 })),
-  );
+  const materialsDelta = sumChangeLinesPKR([
+    ...change.lines.map((l) => ({ kind: l.kind, quantity: Number(draft[l.id]?.qty) || 0, unitPricePKR: Number(draft[l.id]?.price) || 0 })),
+    ...extraLines,
+  ]);
   const payoutDelta = roundMoney(materialsDelta + (Number(fee) || 0));
   const customerExtraNum = Number(customerExtra) || 0;
   const margin = roundMoney(customerExtraNum - payoutDelta);
@@ -1754,6 +1769,20 @@ function ChangeItem({
 
       {reviewable && (
         <div className="mt-3 space-y-3 rounded-xl bg-stone-50 p-3">
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-stone-600">Lines you add yourself</p>
+            {extraRows.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => setExtraRows([newAdminLine(0)])}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-100"
+              >
+                <Plus className="h-4 w-4" /> Add a line
+              </button>
+            ) : (
+              <AdminLineRows rows={extraRows} onChange={setExtraRows} idPrefix={`rv-${change.id}`} />
+            )}
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor={`cf-${change.id}`} className="text-xs font-medium text-stone-600">Labour head extra fee (Rs)</label>
@@ -1792,6 +1821,7 @@ function ChangeItem({
                   customerExtraPKR: customerExtraNum,
                   customerAgreed: agreed,
                   note: note || null,
+                  newLines: extraLines,
                   lines: change.lines.map((l) => ({ id: l.id, approvedQuantity: Number(draft[l.id]?.qty) || 0, approvedUnitPricePKR: Number(draft[l.id]?.price) || 0 })),
                 })
               }
@@ -1826,5 +1856,58 @@ function ChangeItem({
         </dl>
       )}
     </li>
+  );
+}
+
+/** Lines the Super Admin types in themselves, when opening a change or while
+ *  reviewing one. Rows with a name, quantity and price count; the rest are ignored. */
+interface AdminLine {
+  key: number;
+  kind: "ADD" | "REMOVE";
+  name: string;
+  unit: string;
+  quantity: string;
+  unitPrice: string;
+}
+
+const newAdminLine = (key: number): AdminLine => ({ key, kind: "ADD", name: "", unit: "pcs", quantity: "", unitPrice: "" });
+
+const validAdminLines = (rows: AdminLine[]) =>
+  rows
+    .filter((r) => r.name.trim() && Number(r.quantity) > 0 && Number(r.unitPrice) > 0)
+    .map((r) => ({ kind: r.kind, name: r.name.trim(), unit: r.unit.trim() || "pcs", quantity: Number(r.quantity), unitPricePKR: Number(r.unitPrice) }));
+
+function AdminLineRows({ rows, onChange, idPrefix }: { rows: AdminLine[]; onChange: (rows: AdminLine[]) => void; idPrefix: string }) {
+  const patch = (key: number, p: Partial<AdminLine>) => onChange(rows.map((r) => (r.key === key ? { ...r, ...p } : r)));
+  return (
+    <div className="space-y-2">
+      {rows.map((r) => (
+        <div key={r.key} className="grid gap-2 rounded-lg border border-stone-200 bg-white p-2 sm:grid-cols-[6rem_minmax(0,1fr)_4.5rem_4.5rem_6.5rem_2rem]">
+          <select aria-label="Add or remove" value={r.kind} onChange={(e) => patch(r.key, { kind: e.target.value as "ADD" | "REMOVE" })} className={FIELD}>
+            <option value="ADD">Add</option>
+            <option value="REMOVE">Remove</option>
+          </select>
+          <input id={`${idPrefix}-n-${r.key}`} aria-label="Item name" placeholder="Item" value={r.name} onChange={(e) => patch(r.key, { name: e.target.value })} className={FIELD} />
+          <input aria-label="Quantity" inputMode="decimal" placeholder="Qty" value={r.quantity} onChange={(e) => patch(r.key, { quantity: digitsOnly(e.target.value) })} className={FIELD} />
+          <input aria-label="Unit" placeholder="Unit" value={r.unit} onChange={(e) => patch(r.key, { unit: e.target.value })} className={FIELD} />
+          <input aria-label="Price each" inputMode="decimal" placeholder="Price each" value={r.unitPrice} onChange={(e) => patch(r.key, { unitPrice: digitsOnly(e.target.value) })} className={FIELD} />
+          <button
+            type="button"
+            aria-label="Remove row"
+            onClick={() => onChange(rows.length > 1 ? rows.filter((x) => x.key !== r.key) : [newAdminLine(r.key + 1)])}
+            className="flex items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-500 hover:bg-stone-100"
+          >
+            <XCircle className="h-4 w-4" />
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() => onChange([...rows, newAdminLine(Math.max(0, ...rows.map((r) => r.key)) + 1)])}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-100"
+      >
+        <Plus className="h-4 w-4" /> Add a line
+      </button>
+    </div>
   );
 }

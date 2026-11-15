@@ -952,7 +952,12 @@ export type RaiseChangeInput = z.infer<typeof raiseChangeSchema>;
 /** Super Admin opens a change: only the customer's request, no prices yet. */
 export const adminChangeSchema = z.object({
   description: z.string().trim().min(3, "Describe what the customer wants").max(2000),
+  /** Items the Super Admin already knows. When given, the change goes straight
+   *  to review; otherwise the labour head is asked to enter them. */
+  lines: z.array(changeLineSchema).max(100).default([]),
+  labourFeePKR: z.coerce.number().min(0, "Service fee can't be negative").max(100_000_000).default(0),
 });
+export type AdminChangeInput = z.infer<typeof adminChangeSchema>;
 
 export const changeItemsInputSchema = changeItemsSchema.refine((v) => v.lines.length > 0, {
   message: "Add at least one item",
@@ -970,6 +975,8 @@ export const changeReviewSchema = z.discriminatedUnion("decision", [
     decision: z.literal("APPROVE"),
     lines: z.array(reviewLineSchema).max(100),
     labourFeePKR: z.coerce.number().min(0, "Labour fee can't be negative").max(100_000_000),
+    /** Lines the Super Admin adds while reviewing (priced as entered). */
+    newLines: z.array(changeLineSchema).max(100).default([]),
     /** What the customer pays extra; may be 0 when the change is free. */
     customerExtraPKR: z.coerce.number().min(0, "Customer price can't be negative").max(1_000_000_000),
     /** The Super Admin confirms the customer agreed to the change and its price. */
@@ -1025,17 +1032,33 @@ function isUniqueViolation(err: unknown): boolean {
 }
 
 /** Super Admin records the customer's request; the labour head then prices it. */
-export async function openChangeRequest(projectId: string, description: string): Promise<SiteProjectDTO> {
+export async function openChangeRequest(projectId: string, input: AdminChangeInput): Promise<SiteProjectDTO> {
   const prisma = await getDb();
+  const withItems = input.lines.length > 0;
   try {
     await prisma.$transaction(async (tx) => {
       await assertChangeAllowed(tx, projectId, null);
       const number = await nextChangeNumber(tx, projectId);
       await tx.siteProjectChange.create({
-        data: { projectId, number, status: "REQUESTED", description, requestedBy: "ADMIN", requestedByLabel: SUPER_ADMIN_LABEL },
+        data: {
+          projectId,
+          number,
+          status: withItems ? "SUBMITTED" : "REQUESTED",
+          description: input.description,
+          requestedBy: "ADMIN",
+          requestedByLabel: SUPER_ADMIN_LABEL,
+          proposedLabourFeePKR: roundMoney(input.labourFeePKR),
+          submittedAt: withItems ? new Date() : null,
+          lines: withItems ? { create: toChangeLineCreate(input.lines) } : undefined,
+        },
       });
       await tx.siteProjectEvent.create({
-        data: { projectId, type: "CHANGE_REQUESTED", actorLabel: SUPER_ADMIN_LABEL, note: `Change ${number}: ${description}` },
+        data: {
+          projectId,
+          type: "CHANGE_REQUESTED",
+          actorLabel: SUPER_ADMIN_LABEL,
+          note: `Change ${number}: ${input.description}${withItems ? " (items entered by the Super Admin)" : ""}`,
+        },
       });
     });
   } catch (err) {
@@ -1159,12 +1182,13 @@ export async function reviewChange(projectId: string, changeId: string, input: C
     if (change.lines.length !== submitted.size || change.lines.some((l) => !submitted.has(l.id))) {
       throw new SiteProjectError("The item list changed. Reload and review again.", 409);
     }
-    const materialsDelta = sumChangeLinesPKR(
-      change.lines.map((l) => {
+    const materialsDelta = sumChangeLinesPKR([
+      ...change.lines.map((l) => {
         const a = submitted.get(l.id)!;
         return { kind: l.kind as ChangeLineKind, quantity: a.approvedQuantity, unitPricePKR: a.approvedUnitPricePKR };
       }),
-    );
+      ...input.newLines.map((l) => ({ kind: l.kind, quantity: l.quantity, unitPricePKR: l.unitPricePKR })),
+    ]);
     const labourFee = roundMoney(input.labourFeePKR);
     const payoutDelta = roundMoney(materialsDelta + labourFee);
     const newPayout = roundMoney(project.payoutPKR.toNumber() + payoutDelta);
@@ -1190,6 +1214,18 @@ export async function reviewChange(projectId: string, changeId: string, input: C
         data: { approvedQuantity: l.approvedQuantity, approvedUnitPricePKR: l.approvedUnitPricePKR },
       });
     }
+    if (input.newLines.length > 0) {
+      const start = change.lines.length;
+      await tx.siteProjectChangeLine.createMany({
+        data: toChangeLineCreate(input.newLines).map((l, i) => ({
+          ...l,
+          sortOrder: start + i,
+          changeId,
+          approvedQuantity: l.quantity,
+          approvedUnitPricePKR: l.proposedUnitPricePKR,
+        })),
+      });
+    }
     await tx.siteProject.update({
       where: { id: projectId },
       data: {
@@ -1206,7 +1242,11 @@ export async function reviewChange(projectId: string, changeId: string, input: C
         projectId,
         type: "CHANGE_APPROVED",
         actorLabel: SUPER_ADMIN_LABEL,
-        note: joinNotes(`Change ${change.number}: payout ${payoutDelta >= 0 ? "+" : "-"}${rupees(Math.abs(payoutDelta))}`, input.note),
+        note: joinNotes(
+          `Change ${change.number}: payout ${payoutDelta >= 0 ? "+" : "-"}${rupees(Math.abs(payoutDelta))}`,
+          input.newLines.length > 0 ? `${input.newLines.length} line(s) added by the Super Admin` : null,
+          input.note,
+        ),
       },
     });
   });
