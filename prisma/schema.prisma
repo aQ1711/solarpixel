@@ -1119,6 +1119,24 @@ enum SiteProjectEventType {
   STARTED
   COMPLETED
   PAID
+  CHANGE_REQUESTED
+  CHANGE_SUBMITTED
+  CHANGE_REVISION_REQUESTED
+  CHANGE_APPROVED
+  CHANGE_REJECTED
+
+  @@schema("public")
+}
+
+// A customer customisation on a project that is already approved: raised
+// against the project, priced by the labour head and approved by the Super
+// Admin on its own, so the original approved quotation never changes.
+enum SiteChangeStatus {
+  REQUESTED // Super Admin described the customer's request; waiting for the labour head's items
+  SUBMITTED // Labour head priced the items; awaiting the Super Admin
+  REVISION_REQUESTED // Sent back with a note
+  APPROVED // Agreed with the customer and approved; added to the payout
+  REJECTED // Turned down; the project is unchanged
 
   @@schema("public")
 }
@@ -1185,6 +1203,7 @@ model SiteProject {
   materials SiteProjectMaterial[]
   events    SiteProjectEvent[]
   payments  CustomerPayment[]
+  changes   SiteProjectChange[]
 
   @@index([labourHeadId])
   @@index([status])
@@ -1244,6 +1263,69 @@ model SiteProjectMaterial {
 
   @@index([projectId])
   @@map("site_project_materials")
+  @@schema("public")
+}
+
+model SiteProjectChange {
+  id        String      @id @default(cuid())
+  projectId String
+  project   SiteProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // 1, 2, 3... within the project ("Change 2").
+  number Int
+
+  status      SiteChangeStatus @default(REQUESTED)
+  description String           @db.Text
+  // ADMIN | LABOUR_HEAD, plus a display name.
+  requestedBy      String
+  requestedByLabel String
+
+  // The labour head's own extra service fee for this change.
+  proposedLabourFeePKR Decimal @default(0) @db.Decimal(12, 2)
+
+  // Filled on approval and frozen.
+  labourFeePKR                Decimal? @db.Decimal(12, 2)
+  approvedMaterialsDeltaPKR   Decimal? @db.Decimal(14, 2)
+  payoutDeltaPKR              Decimal? @db.Decimal(14, 2)
+  // Admin only: what the customer pays extra for this change.
+  customerExtraPKR            Decimal? @db.Decimal(14, 2)
+  customerAgreed              Boolean  @default(false)
+
+  reviewNote  String?   @db.Text
+  reviewedAt  DateTime?
+  submittedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  lines SiteProjectChangeLine[]
+
+  @@unique([projectId, number])
+  @@index([projectId, status])
+  @@map("site_project_changes")
+  @@schema("public")
+}
+
+// One line of a change: ADD buys more, REMOVE takes an item out and
+// reduces the payout by its approved value.
+model SiteProjectChangeLine {
+  id       String            @id @default(cuid())
+  changeId String
+  change   SiteProjectChange @relation(fields: [changeId], references: [id], onDelete: Cascade)
+
+  kind      String // ADD | REMOVE
+  sortOrder Int    @default(0)
+  itemGroup String?
+  itemCode  String?
+  name      String
+  unit      String
+
+  quantity             Decimal  @db.Decimal(10, 2)
+  proposedUnitPricePKR Decimal  @db.Decimal(12, 2)
+  approvedQuantity     Decimal? @db.Decimal(10, 2)
+  approvedUnitPricePKR Decimal? @db.Decimal(12, 2)
+
+  @@index([changeId])
+  @@map("site_project_change_lines")
   @@schema("public")
 }
 

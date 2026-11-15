@@ -29,7 +29,12 @@ export type SiteProjectEventType =
   | "REJECTED"
   | "STARTED"
   | "COMPLETED"
-  | "PAID";
+  | "PAID"
+  | "CHANGE_REQUESTED"
+  | "CHANGE_SUBMITTED"
+  | "CHANGE_REVISION_REQUESTED"
+  | "CHANGE_APPROVED"
+  | "CHANGE_REJECTED";
 
 export interface SiteProjectMaterialDTO {
   id: string;
@@ -51,6 +56,70 @@ export interface SiteProjectEventDTO {
   actorLabel: string;
   note: string | null;
   createdAt: string;
+}
+
+// ============================================================================
+// Change requests (2026-11-15): a customer customisation on an approved project
+// ============================================================================
+
+export type SiteChangeStatus = "REQUESTED" | "SUBMITTED" | "REVISION_REQUESTED" | "APPROVED" | "REJECTED";
+export type ChangeLineKind = "ADD" | "REMOVE";
+
+export const SITE_CHANGE_STATUS_LABEL: Record<SiteChangeStatus, string> = {
+  REQUESTED: "Waiting for items",
+  SUBMITTED: "Awaiting approval",
+  REVISION_REQUESTED: "Changes requested",
+  APPROVED: "Approved",
+  REJECTED: "Rejected",
+};
+
+/** A change is still open (blocks ending the site) until it is decided. */
+export const OPEN_CHANGE_STATUSES: SiteChangeStatus[] = ["REQUESTED", "SUBMITTED", "REVISION_REQUESTED"];
+
+export interface SiteChangeLineDTO {
+  id: string;
+  kind: ChangeLineKind;
+  itemGroup: string | null;
+  itemCode: string | null;
+  name: string;
+  unit: string;
+  quantity: number;
+  proposedUnitPricePKR: number;
+  approvedQuantity: number | null;
+  approvedUnitPricePKR: number | null;
+}
+
+export interface SiteChangeDTO {
+  id: string;
+  number: number;
+  status: SiteChangeStatus;
+  description: string;
+  requestedBy: "ADMIN" | "LABOUR_HEAD";
+  requestedByLabel: string;
+  lines: SiteChangeLineDTO[];
+  /** The labour head's own extra service fee for this change. */
+  proposedLabourFeePKR: number;
+  /** Net of the proposed lines (adds minus removals). */
+  proposedMaterialsDeltaPKR: number;
+  reviewNote: string | null;
+  /** Filled once approved. */
+  labourFeePKR: number | null;
+  approvedMaterialsDeltaPKR: number | null;
+  /** What was added to the labour head's payout. */
+  payoutDeltaPKR: number | null;
+  /** Admin only (null for the labour head). */
+  customerExtraPKR: number | null;
+  customerAgreed: boolean;
+  createdAt: string;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+}
+
+export const CHANGE_LINE_SIGN: Record<ChangeLineKind, 1 | -1> = { ADD: 1, REMOVE: -1 };
+
+/** Net value of change lines: adds count up, removals count down. */
+export function sumChangeLinesPKR(lines: { kind: ChangeLineKind; quantity: number; unitPricePKR: number }[]): number {
+  return roundMoney(lines.reduce((sum, l) => sum + CHANGE_LINE_SIGN[l.kind] * lineTotalPKR(l.quantity, l.unitPricePKR), 0));
 }
 
 export type PaymentKind = "SURVEY_FEE" | "ADVANCE" | "PROGRESS" | "FINAL";
@@ -132,6 +201,11 @@ export interface SiteProjectDTO {
   /** When the labour head last submitted materials; null while ASSIGNED. */
   submittedAt: string | null;
   events: SiteProjectEventDTO[];
+
+  /** Customer customisations raised after approval, oldest first. */
+  changes: SiteChangeDTO[];
+  /** The payout as first approved, before any change (payoutPKR minus the approved changes). */
+  originalPayoutPKR: number | null;
 }
 
 /** An approved/dispatched customer quote a project can optionally be linked
