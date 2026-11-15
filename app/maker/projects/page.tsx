@@ -39,9 +39,14 @@ import { AccessGate } from "@/components/internal/AccessGate";
 import { BrandMark } from "@/components/BrandMark";
 import { internalFetch, type ApiJson } from "@/lib/internal/access";
 import { catalogEntryLabel, dateText, dateTimeText, moneyText, TEXT, type Dict, type Lang } from "@/lib/siteProjects/labourText";
+import { CHANGE_TEXT } from "@/lib/siteProjects/changeText";
 import {
   lineTotalPKR,
+  OPEN_CHANGE_STATUSES,
+  sumChangeLinesPKR,
   sumLinesPKR,
+  type ChangeLineKind,
+  type SiteChangeDTO,
   type CatalogGroupDTO,
   type SiteProjectDTO,
   type SiteProjectStatus,
@@ -617,7 +622,7 @@ function ProjectDetail({
   onUnauthorized: (reason?: string) => void;
   onChanged: (p: SiteProjectDTO) => void;
 }) {
-  const { t, money, date, dateTime } = useText();
+  const { t, lang, money, date, dateTime } = useText();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmStart, setConfirmStart] = useState(false);
@@ -706,6 +711,8 @@ function ProjectDetail({
           <p className="num mt-1 text-2xl font-bold tabular-nums text-[var(--color-neon)]">{money(project.payoutPKR)}</p>
           <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
             {t.payoutBreakdown(money(approvedTotal ?? 0), money(project.labourFeePKR ?? 0))}
+            {project.originalPayoutPKR !== null && project.originalPayoutPKR !== project.payoutPKR &&
+              ` ${project.payoutPKR - project.originalPayoutPKR >= 0 ? "+" : "-"} ${CHANGE_TEXT[lang].title}: ${money(Math.abs(project.payoutPKR - project.originalPayoutPKR))}`}
           </p>
           <p className="mt-2 text-sm font-medium text-[var(--color-ink)]">
             {project.status === "APPROVED" && t.paidAfter}
@@ -781,6 +788,10 @@ function ProjectDetail({
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           {error}
         </p>
+      )}
+
+      {(project.status === "APPROVED" || project.status === "IN_PROGRESS" || project.changes.length > 0) && (
+        <ChangeRequests project={project} engineerId={engineerId} onUnauthorized={onUnauthorized} onChanged={onChanged} />
       )}
 
       {!editingMaterials && project.status !== "COUNTER_OFFERED" && project.materials.length > 0 && (
@@ -1311,6 +1322,313 @@ function MaterialsForm({
             </button>
           </div>
         </div>
+      </div>
+    </form>
+  );
+}
+
+// ============================================================================
+// Customer changes after approval
+// ============================================================================
+
+interface ChangeRow {
+  key: number;
+  kind: ChangeLineKind;
+  name: string;
+  unit: string;
+  quantity: string;
+  unitPrice: string;
+}
+
+const emptyChangeRow = (key: number): ChangeRow => ({ key, kind: "ADD", name: "", unit: "pcs", quantity: "", unitPrice: "" });
+
+function ChangeRequests({
+  project,
+  engineerId,
+  onUnauthorized,
+  onChanged,
+}: {
+  project: SiteProjectDTO;
+  engineerId: string;
+  onUnauthorized: (reason?: string) => void;
+  onChanged: (p: SiteProjectDTO) => void;
+}) {
+  const { lang, money } = useText();
+  const c = CHANGE_TEXT[lang];
+  const canRaise = project.status === "APPROVED" || project.status === "IN_PROGRESS";
+  const [raising, setRaising] = useState(false);
+  const openCount = project.changes.filter((ch) => OPEN_CHANGE_STATUSES.includes(ch.status)).length;
+
+  return (
+    <div className={CARD}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-ink)]">
+            <ArrowLeftRight aria-hidden className="h-4 w-4 text-[var(--color-amber-strong)]" /> {c.title}
+          </p>
+          {openCount > 0 && <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">{c.open(openCount)}</p>}
+        </div>
+      </div>
+
+      {project.changes.length === 0 && !raising && <p className="mt-2 text-sm text-[var(--color-ink-muted)]">{c.noChanges}</p>}
+
+      <ul className="mt-3 space-y-3">
+        {project.changes.map((ch) => (
+          <ChangeCard key={ch.id} change={ch} projectId={project.id} engineerId={engineerId} onUnauthorized={onUnauthorized} onChanged={onChanged} />
+        ))}
+      </ul>
+
+      {canRaise &&
+        (raising ? (
+          <div className="mt-3">
+            <ChangeForm
+              projectId={project.id}
+              engineerId={engineerId}
+              changeId={null}
+              initial={null}
+              onUnauthorized={onUnauthorized}
+              onDone={(p) => {
+                setRaising(false);
+                onChanged(p);
+              }}
+              onCancel={() => setRaising(false)}
+            />
+          </div>
+        ) : (
+          <button type="button" onClick={() => setRaising(true)} className={`${BTN_GHOST} mt-3 w-full`}>
+            <Plus aria-hidden className="h-5 w-5" /> {c.request}
+          </button>
+        ))}
+      {project.payoutPKR !== null && project.originalPayoutPKR !== null && project.originalPayoutPKR !== project.payoutPKR && (
+        <p className="num mt-3 border-t border-[var(--color-border)] pt-3 text-sm text-[var(--color-ink-muted)]">
+          {money(project.originalPayoutPKR)} → <span className="font-semibold text-[var(--color-neon)]">{money(project.payoutPKR)}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ChangeCard({
+  change,
+  projectId,
+  engineerId,
+  onUnauthorized,
+  onChanged,
+}: {
+  change: SiteChangeDTO;
+  projectId: string;
+  engineerId: string;
+  onUnauthorized: (reason?: string) => void;
+  onChanged: (p: SiteProjectDTO) => void;
+}) {
+  const { lang, money, dateTime } = useText();
+  const c = CHANGE_TEXT[lang];
+  const [editing, setEditing] = useState(false);
+  const needsItems = change.status === "REQUESTED" || change.status === "REVISION_REQUESTED";
+
+  return (
+    <li className="rounded-lg border border-[var(--color-border)] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-[var(--color-ink)]">{c.change(change.number)}</p>
+        <span className="rounded-full bg-[var(--color-surface-2)] px-2.5 py-1 text-[11px] font-semibold leading-none text-[var(--color-ink-muted)]">{c.status[change.status]}</span>
+      </div>
+      <p dir="auto" className="mt-1 whitespace-pre-line text-sm text-[var(--color-ink)]">{change.description}</p>
+      <p className="mt-0.5 text-xs text-[var(--color-ink-faint)]">
+        {c.raisedBy(change.requestedByLabel)} · {dateTime(change.createdAt)}
+      </p>
+
+      {change.status === "REQUESTED" && !editing && <p className="mt-2 text-sm text-[var(--color-ink-muted)]">{c.waitingForItems}</p>}
+      {change.status === "REVISION_REQUESTED" && change.reviewNote && (
+        <p dir="auto" className="mt-2 text-sm text-orange-800">{c.sentBack}: {change.reviewNote}</p>
+      )}
+      {change.status === "REJECTED" && change.reviewNote && <p dir="auto" className="mt-2 text-sm text-red-700">{c.rejected}: {change.reviewNote}</p>}
+
+      {change.lines.length > 0 && !editing && (
+        <ul className="mt-2 divide-y divide-[var(--color-border)]">
+          {change.lines.map((l) => (
+            <li key={l.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+              <span dir="auto" className="text-[var(--color-ink)]">
+                <span className={`me-2 text-[10px] font-semibold uppercase ${l.kind === "ADD" ? "text-[var(--color-neon)]" : "text-red-700"}`}>
+                  {l.kind === "ADD" ? c.add : c.remove}
+                </span>
+                {l.name}
+                <span className="num block text-xs text-[var(--color-ink-faint)]" dir="ltr">
+                  {l.approvedQuantity ?? l.quantity} {l.unit}
+                </span>
+              </span>
+              <span className="num shrink-0 tabular-nums text-[var(--color-ink)]">
+                {l.kind === "REMOVE" ? "-" : ""}
+                {money(lineTotalPKR(l.approvedQuantity ?? l.quantity, l.approvedUnitPricePKR ?? l.proposedUnitPricePKR))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {change.status === "APPROVED" && change.payoutDeltaPKR !== null && (
+        <p className="num mt-2 text-sm font-semibold text-[var(--color-neon)]">
+          {c.payoutAdded}: {change.payoutDeltaPKR < 0 ? "-" : "+"}
+          {money(Math.abs(change.payoutDeltaPKR))}
+        </p>
+      )}
+
+      {needsItems &&
+        (editing ? (
+          <div className="mt-3">
+            <ChangeForm
+              projectId={projectId}
+              engineerId={engineerId}
+              changeId={change.id}
+              initial={change}
+              onUnauthorized={onUnauthorized}
+              onDone={(p) => {
+                setEditing(false);
+                onChanged(p);
+              }}
+              onCancel={() => setEditing(false)}
+            />
+          </div>
+        ) : (
+          <button type="button" onClick={() => setEditing(true)} className={`${BTN_PRIMARY} mt-3`}>
+            <Pencil aria-hidden className="h-4 w-4" /> {change.status === "REQUESTED" ? c.enterItems : c.fixItems}
+          </button>
+        ))}
+    </li>
+  );
+}
+
+/** Raises a new change (changeId null, with a description) or fills in the
+ *  items of an existing one. */
+function ChangeForm({
+  projectId,
+  engineerId,
+  changeId,
+  initial,
+  onUnauthorized,
+  onDone,
+  onCancel,
+}: {
+  projectId: string;
+  engineerId: string;
+  changeId: string | null;
+  initial: SiteChangeDTO | null;
+  onUnauthorized: (reason?: string) => void;
+  onDone: (p: SiteProjectDTO) => void;
+  onCancel: () => void;
+}) {
+  const { lang, money } = useText();
+  const c = CHANGE_TEXT[lang];
+  const [description, setDescription] = useState("");
+  const [rows, setRows] = useState<ChangeRow[]>(() =>
+    initial && initial.lines.length > 0
+      ? initial.lines.map((l, i) => ({ key: i, kind: l.kind, name: l.name, unit: l.unit, quantity: String(l.quantity), unitPrice: String(l.proposedUnitPricePKR) }))
+      : [emptyChangeRow(0)],
+  );
+  const [nextKey, setNextKey] = useState(rows.length);
+  const [fee, setFee] = useState(initial && initial.proposedLabourFeePKR > 0 ? String(initial.proposedLabourFeePKR) : "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const patch = (key: number, p: Partial<ChangeRow>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)));
+  const valid = rows.filter((r) => r.name.trim() && Number(r.quantity) > 0 && Number(r.unitPrice) > 0);
+  const total = sumChangeLinesPKR(valid.map((r) => ({ kind: r.kind, quantity: Number(r.quantity), unitPricePKR: Number(r.unitPrice) }))) + (Number(fee) || 0);
+  const ready = valid.length > 0 && (changeId !== null || description.trim().length >= 3);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const lines = valid.map((r) => ({ kind: r.kind, name: r.name.trim(), unit: r.unit.trim() || "pcs", quantity: Number(r.quantity), unitPricePKR: Number(r.unitPrice) }));
+    try {
+      const res = await internalFetch("MAKER", changeId ? `/api/maker/projects/${projectId}/changes/${changeId}` : `/api/maker/projects/${projectId}/changes`, {
+        method: changeId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ engineerId, ...(changeId ? {} : { description }), lines, labourFeePKR: Number(fee) || 0 }),
+      });
+      if (res.status === 401) return onUnauthorized();
+      const data = (await res.json()) as ApiJson<{ project?: SiteProjectDTO }>;
+      if (!res.ok || !data.project) return setError(data?.error ?? c.errSave);
+      onDone(data.project);
+    } catch {
+      setError(c.errNetwork);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      {changeId === null && (
+        <div>
+          <label htmlFor="newChangeDescription" className="mb-1.5 block text-sm font-medium text-[var(--color-ink-muted)]">
+            {c.whatChanged}
+          </label>
+          <textarea id="newChangeDescription" rows={3} dir="auto" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={c.whatChangedHint} className={INPUT} />
+        </div>
+      )}
+      <p className="text-sm font-medium text-[var(--color-ink-muted)]">{c.items}</p>
+      {rows.map((r) => (
+        <div key={r.key} className="space-y-2 rounded-lg border border-[var(--color-border)] p-3">
+          <div className="flex gap-2">
+            {(["ADD", "REMOVE"] as ChangeLineKind[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={r.kind === k}
+                onClick={() => patch(r.key, { kind: k })}
+                className={`min-h-10 flex-1 rounded-lg border text-sm font-medium ${
+                  r.kind === k ? "border-[#2F4D70] bg-[#2F4D70] text-white" : "border-[var(--color-border-strong)] bg-white text-[var(--color-ink)]"
+                }`}
+              >
+                {k === "ADD" ? c.add : c.remove}
+              </button>
+            ))}
+            {rows.length > 1 && (
+              <button type="button" aria-label="Remove row" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} className="flex min-h-10 w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-white text-[var(--color-ink-muted)]">
+                <Trash2 aria-hidden className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          <input aria-label={c.itemName} dir="auto" placeholder={c.itemName} value={r.name} onChange={(e) => patch(r.key, { name: e.target.value })} className={INPUT} />
+          <div className="grid grid-cols-3 gap-2" dir="ltr">
+            <input aria-label={c.quantity} inputMode="decimal" placeholder={c.quantity} value={r.quantity} onChange={(e) => patch(r.key, { quantity: digitsOnly(e.target.value) })} className={INPUT} />
+            <input aria-label={c.unit} placeholder={c.unit} value={r.unit} onChange={(e) => patch(r.key, { unit: e.target.value })} className={INPUT} />
+            <input aria-label={c.price} inputMode="decimal" placeholder={c.price} value={r.unitPrice} onChange={(e) => patch(r.key, { unitPrice: digitsOnly(e.target.value) })} className={INPUT} />
+          </div>
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() => {
+          setRows((rs) => [...rs, emptyChangeRow(nextKey)]);
+          setNextKey((k) => k + 1);
+        }}
+        className={`${BTN_GHOST} w-full`}
+      >
+        <Plus aria-hidden className="h-4 w-4" /> {c.addRow}
+      </button>
+      <div>
+        <label htmlFor={`changeFee-${changeId ?? "new"}`} className="mb-1.5 block text-sm font-medium text-[var(--color-ink-muted)]">
+          {c.extraFee}
+        </label>
+        <input id={`changeFee-${changeId ?? "new"}`} inputMode="decimal" dir="ltr" value={fee} onChange={(e) => setFee(digitsOnly(e.target.value))} className={INPUT} />
+      </div>
+      <p className="num flex items-baseline justify-between text-sm">
+        <span className="text-[var(--color-ink-muted)]">{c.total}</span>
+        <span className="font-semibold tabular-nums text-[var(--color-ink)]">{money(total)}</span>
+      </p>
+      {error && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button type="button" onClick={onCancel} disabled={busy} className={BTN_GHOST}>
+          {c.cancel}
+        </button>
+        <button type="submit" disabled={busy || !ready} className={BTN_PRIMARY}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send aria-hidden className="h-4 w-4" />} {c.send}
+        </button>
       </div>
     </form>
   );

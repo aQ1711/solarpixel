@@ -24,6 +24,10 @@ import {
   computePayoutPKR,
   lineTotalPKR,
   MIN_JOB_MARGIN_PERCENT,
+  OPEN_CHANGE_STATUSES,
+  SITE_CHANGE_STATUS_LABEL,
+  sumChangeLinesPKR,
+  type SiteChangeDTO,
   PAYMENT_KINDS,
   PAYMENT_KIND_LABEL,
   roundMoney,
@@ -49,6 +53,9 @@ const PRE_APPROVAL: SiteProjectStatus[] = ["ASSIGNED", "SUBMITTED", "REVISION_RE
 
 /** Statuses where the ball is in the Super Admin's court. */
 const NEEDS_ADMIN: SiteProjectStatus[] = ["SUBMITTED", "COMPLETED"];
+
+/** A project also needs the Super Admin while a customer change waits for approval. */
+const needsAdmin = (p: SiteProjectDTO) => NEEDS_ADMIN.includes(p.status) || p.changes.some((c) => c.status === "SUBMITTED");
 
 const FILTER_LABEL: Record<Filter, string> = {
   ACTION: "Needs you",
@@ -159,7 +166,7 @@ export default function AdminProjectsPage() {
     const c = new Map<Filter, number>();
     for (const p of projects ?? []) {
       c.set(p.status, (c.get(p.status) ?? 0) + 1);
-      if (NEEDS_ADMIN.includes(p.status)) c.set("ACTION", (c.get("ACTION") ?? 0) + 1);
+      if (needsAdmin(p)) c.set("ACTION", (c.get("ACTION") ?? 0) + 1);
     }
     c.set("ALL", projects?.length ?? 0);
     return c;
@@ -168,7 +175,7 @@ export default function AdminProjectsPage() {
   const visible = useMemo(
     () =>
       (projects ?? []).filter((p) =>
-        filter === "ALL" ? true : filter === "ACTION" ? NEEDS_ADMIN.includes(p.status) : p.status === filter,
+        filter === "ALL" ? true : filter === "ACTION" ? needsAdmin(p) : p.status === filter,
       ),
     [projects, filter],
   );
@@ -797,12 +804,18 @@ function ProjectReview({
         <CustomerPayments project={project} onChanged={onChanged} onUnauthorized={onUnauthorized} />
       )}
 
+      {(project.status === "APPROVED" || project.status === "IN_PROGRESS" || project.changes.length > 0) && (
+        <ChangeRequests project={project} onChanged={onChanged} onUnauthorized={onUnauthorized} />
+      )}
+
       {project.payoutPKR !== null && project.status !== "REJECTED" && (
         <div className={CARD}>
           <p className="text-xs font-semibold uppercase tracking-wider text-stone-400">Agreed payout</p>
           <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-700">{formatPKR(project.payoutPKR)}</p>
           <p className="mt-1 text-xs text-stone-500">
             Agreed materials {formatPKR(project.approvedMaterialsTotalPKR ?? 0)} + service fee {formatPKR(project.labourFeePKR ?? 0)}
+            {project.originalPayoutPKR !== null && project.originalPayoutPKR !== project.payoutPKR &&
+              ` ${project.payoutPKR - project.originalPayoutPKR >= 0 ? "+" : "-"} approved changes ${formatPKR(Math.abs(project.payoutPKR - project.originalPayoutPKR))}`}
           </p>
         </div>
       )}
@@ -1503,5 +1516,315 @@ function ProjectForm({
         </div>
       </div>
     </form>
+  );
+}
+
+// ============================================================================
+// Customer changes after approval (its own maker-checker round per change)
+// ============================================================================
+
+const CHANGE_TONE: Record<SiteChangeDTO["status"], string> = {
+  REQUESTED: "bg-indigo-100 text-indigo-800",
+  SUBMITTED: "bg-amber-100 text-amber-800",
+  REVISION_REQUESTED: "bg-orange-100 text-orange-800",
+  APPROVED: "bg-emerald-100 text-emerald-800",
+  REJECTED: "bg-red-100 text-red-800",
+};
+
+function ChangeRequests({
+  project,
+  onChanged,
+  onUnauthorized,
+}: {
+  project: SiteProjectDTO;
+  onChanged: (p: SiteProjectDTO) => void;
+  onUnauthorized: (reason?: string) => void;
+}) {
+  const canRaise = project.status === "APPROVED" || project.status === "IN_PROGRESS";
+  const [open, setOpen] = useState(false);
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  /** One POST helper for every change action: opening a request and the review. */
+  async function post(path: string, body: unknown): Promise<boolean> {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await internalFetch("ADMIN", `/api/admin/projects/${project.id}/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return false;
+      }
+      const data = (await res.json()) as ApiJson<{ project?: SiteProjectDTO }>;
+      if (!res.ok || !data.project) {
+        setError(data?.error ?? "Could not save the change.");
+        return false;
+      }
+      onChanged(data.project);
+      return true;
+    } catch {
+      setError("Network error. Please try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openRequest() {
+    if (await post("changes", { description })) {
+      setDescription("");
+      setOpen(false);
+    }
+  }
+
+  const approvedDelta = roundMoney(project.changes.reduce((sum, c) => sum + (c.status === "APPROVED" ? (c.payoutDeltaPKR ?? 0) : 0), 0));
+  const openCount = project.changes.filter((c) => OPEN_CHANGE_STATUSES.includes(c.status)).length;
+
+  return (
+    <div className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-stone-400">Customer changes</p>
+          {openCount > 0 && <p className="mt-0.5 text-xs text-amber-700">{openCount} open. End the site only after they are decided.</p>}
+        </div>
+        {canRaise && !open && (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-medium text-violet-800 hover:bg-violet-100"
+          >
+            <Plus className="h-4 w-4" /> New change request
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
+          <label htmlFor="changeDescription" className="text-sm font-medium text-stone-700">
+            What does the customer want changed?
+          </label>
+          <textarea
+            id="changeDescription"
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="For example: a bigger battery, one more panel row, a longer cable run"
+            className={`${FIELD} mt-1.5`}
+          />
+          <p className="mt-1 text-xs text-stone-500">The labour head will add the extra items and prices. The approved quotation stays as it is.</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              disabled={busy || description.trim().length < 3}
+              onClick={() => void openRequest()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
+            >
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />} Send to labour head
+            </button>
+            <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-700 hover:bg-stone-100">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+
+      {project.changes.length === 0 ? (
+        <p className="mt-3 text-sm text-stone-500">No changes yet. Raise one here when the customer asks for something extra after approval.</p>
+      ) : (
+        <ul className="mt-3 space-y-3">
+          {project.changes.map((c) => (
+            <ChangeItem key={c.id} change={c} busy={busy} onReview={(body) => post(`changes/${c.id}/review`, body)} />
+          ))}
+        </ul>
+      )}
+
+      {project.payoutPKR !== null && approvedDelta !== 0 && (
+        <dl className="mt-4 space-y-1 border-t border-stone-100 pt-3 text-sm">
+          <Row label="Original payout" value={formatPKR(project.originalPayoutPKR ?? 0)} />
+          <Row label="Approved changes" value={`${approvedDelta >= 0 ? "+" : "-"}${formatPKR(Math.abs(approvedDelta))}`} />
+          <Row label="Payout now" value={formatPKR(project.payoutPKR)} />
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function ChangeItem({
+  change,
+  busy,
+  onReview,
+}: {
+  change: SiteChangeDTO;
+  busy: boolean;
+  onReview: (body: unknown) => Promise<boolean>;
+}) {
+  const reviewable = change.status === "SUBMITTED";
+  const [draft, setDraft] = useState<Record<string, { qty: string; price: string }>>(() =>
+    Object.fromEntries(change.lines.map((l) => [l.id, { qty: String(l.approvedQuantity ?? l.quantity), price: String(l.approvedUnitPricePKR ?? l.proposedUnitPricePKR) }])),
+  );
+  const [fee, setFee] = useState(String(change.labourFeePKR ?? change.proposedLabourFeePKR));
+  const [customerExtra, setCustomerExtra] = useState(change.customerExtraPKR === null ? "" : String(change.customerExtraPKR));
+  const [agreed, setAgreed] = useState(false);
+  const [note, setNote] = useState("");
+
+  const materialsDelta = sumChangeLinesPKR(
+    change.lines.map((l) => ({ kind: l.kind, quantity: Number(draft[l.id]?.qty) || 0, unitPricePKR: Number(draft[l.id]?.price) || 0 })),
+  );
+  const payoutDelta = roundMoney(materialsDelta + (Number(fee) || 0));
+  const customerExtraNum = Number(customerExtra) || 0;
+  const margin = roundMoney(customerExtraNum - payoutDelta);
+  const signed = (n: number) => `${n >= 0 ? "+" : "-"}${formatPKR(Math.abs(n))}`;
+
+  return (
+    <li className="rounded-xl border border-stone-200 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-stone-900">Change {change.number}</p>
+        <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none ${CHANGE_TONE[change.status]}`}>{SITE_CHANGE_STATUS_LABEL[change.status]}</span>
+      </div>
+      <p className="mt-1 whitespace-pre-line text-sm text-stone-700">{change.description}</p>
+      <p className="mt-0.5 text-xs text-stone-500">
+        Raised by {change.requestedByLabel} · {formatDateTime(change.createdAt)}
+      </p>
+
+      {change.status === "REQUESTED" && <p className="mt-2 text-sm text-stone-600">Waiting for the labour head to enter the items and prices.</p>}
+      {change.status === "REVISION_REQUESTED" && change.reviewNote && <p className="mt-2 text-sm text-orange-800">Sent back: {change.reviewNote}</p>}
+      {change.status === "REJECTED" && change.reviewNote && <p className="mt-2 text-sm text-red-700">Rejected: {change.reviewNote}</p>}
+
+      {change.lines.length > 0 && (
+        <ul className="mt-3 divide-y divide-stone-100">
+          {change.lines.map((l) => (
+            <li key={l.id} className="py-2 text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-stone-900">
+                  <span className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${l.kind === "ADD" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>
+                    {l.kind === "ADD" ? "Add" : "Remove"}
+                  </span>
+                  {l.name}
+                </span>
+                {!reviewable && (
+                  <span className="tabular-nums text-stone-700">
+                    {l.kind === "REMOVE" ? "-" : ""}
+                    {formatPKR(lineTotalPKR(l.approvedQuantity ?? l.quantity, l.approvedUnitPricePKR ?? l.proposedUnitPricePKR))}
+                  </span>
+                )}
+              </div>
+              {reviewable ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                  <span>
+                    Asked {l.quantity} {l.unit} × {formatPKR(l.proposedUnitPricePKR)}
+                  </span>
+                  <label className="sr-only" htmlFor={`cq-${l.id}`}>Approved quantity</label>
+                  <input
+                    id={`cq-${l.id}`}
+                    inputMode="decimal"
+                    value={draft[l.id]?.qty ?? ""}
+                    onChange={(e) => setDraft((d) => ({ ...d, [l.id]: { ...d[l.id], qty: digitsOnly(e.target.value) } }))}
+                    className={`${FIELD} !w-20`}
+                  />
+                  <span>×</span>
+                  <label className="sr-only" htmlFor={`cp-${l.id}`}>Approved unit price</label>
+                  <input
+                    id={`cp-${l.id}`}
+                    inputMode="decimal"
+                    value={draft[l.id]?.price ?? ""}
+                    onChange={(e) => setDraft((d) => ({ ...d, [l.id]: { ...d[l.id], price: digitsOnly(e.target.value) } }))}
+                    className={`${FIELD} !w-28`}
+                  />
+                </div>
+              ) : (
+                <p className="text-xs text-stone-500">
+                  {l.quantity} {l.unit} × {formatPKR(l.proposedUnitPricePKR)}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {reviewable && (
+        <div className="mt-3 space-y-3 rounded-xl bg-stone-50 p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor={`cf-${change.id}`} className="text-xs font-medium text-stone-600">Labour head extra fee (Rs)</label>
+              <input id={`cf-${change.id}`} inputMode="decimal" value={fee} onChange={(e) => setFee(digitsOnly(e.target.value))} className={`${FIELD} mt-1`} />
+            </div>
+            <div>
+              <label htmlFor={`cc-${change.id}`} className="text-xs font-medium text-stone-600">Customer pays extra (Rs)</label>
+              <input id={`cc-${change.id}`} inputMode="decimal" value={customerExtra} onChange={(e) => setCustomerExtra(digitsOnly(e.target.value))} placeholder="0 if free" className={`${FIELD} mt-1`} />
+            </div>
+          </div>
+          <dl className="space-y-1 text-sm">
+            <Row label="Added to labour head payout" value={signed(payoutDelta)} />
+            <Row label="Charged to customer" value={formatPKR(customerExtraNum)} />
+            <Row
+              label="Margin on this change"
+              value={signed(margin)}
+              hint={margin < 0 ? "This change loses money." : customerExtraNum > 0 && (margin / customerExtraNum) * 100 < MIN_JOB_MARGIN_PERCENT ? `Under ${MIN_JOB_MARGIN_PERCENT}% margin.` : null}
+            />
+          </dl>
+          <label className="flex items-start gap-2 text-sm text-stone-700">
+            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="mt-0.5 h-4 w-4" />
+            The customer has agreed to this change and its price.
+          </label>
+          <div>
+            <label htmlFor={`cn-${change.id}`} className="text-xs font-medium text-stone-600">Note (required to send back or reject)</label>
+            <input id={`cn-${change.id}`} value={note} onChange={(e) => setNote(e.target.value)} className={`${FIELD} mt-1`} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy || !agreed}
+              onClick={() =>
+                void onReview({
+                  decision: "APPROVE",
+                  labourFeePKR: Number(fee) || 0,
+                  customerExtraPKR: customerExtraNum,
+                  customerAgreed: agreed,
+                  note: note || null,
+                  lines: change.lines.map((l) => ({ id: l.id, approvedQuantity: Number(draft[l.id]?.qty) || 0, approvedUnitPricePKR: Number(draft[l.id]?.price) || 0 })),
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Approve
+            </button>
+            <button
+              type="button"
+              disabled={busy || !note.trim()}
+              onClick={() => void onReview({ decision: "REVISION", note })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3.5 py-2 text-sm font-medium text-orange-800 hover:bg-orange-100 disabled:opacity-60"
+            >
+              <MessageSquareWarning className="h-4 w-4" /> Send back
+            </button>
+            <button
+              type="button"
+              disabled={busy || !note.trim()}
+              onClick={() => void onReview({ decision: "REJECT", note })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100 disabled:opacity-60"
+            >
+              <XCircle className="h-4 w-4" /> Reject
+            </button>
+          </div>
+        </div>
+      )}
+
+      {change.status === "APPROVED" && (
+        <dl className="mt-3 space-y-1 border-t border-stone-100 pt-2 text-sm">
+          <Row label="Added to labour head payout" value={signed(change.payoutDeltaPKR ?? 0)} />
+          <Row label="Charged to customer" value={formatPKR(change.customerExtraPKR ?? 0)} />
+        </dl>
+      )}
+    </li>
   );
 }

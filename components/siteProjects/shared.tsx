@@ -29,6 +29,11 @@ export const EVENT_LABEL: Record<SiteProjectEventType, string> = {
   STARTED: "Site started",
   COMPLETED: "Site ended",
   PAID: "Payout released",
+  CHANGE_REQUESTED: "Customer change requested",
+  CHANGE_SUBMITTED: "Change items submitted",
+  CHANGE_REVISION_REQUESTED: "Change sent back",
+  CHANGE_APPROVED: "Change approved",
+  CHANGE_REJECTED: "Change rejected",
 };
 
 // Tone per status. Two palettes because the labour-head page is dark and

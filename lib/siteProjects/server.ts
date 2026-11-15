@@ -9,9 +9,12 @@ import {
   computePayoutPKR,
   MIN_JOB_MARGIN_PERCENT,
   PAYMENT_KINDS,
+  OPEN_CHANGE_STATUSES,
   roundMoney,
+  sumChangeLinesPKR,
   sumLinesPKR,
   type CatalogGroupDTO,
+  type ChangeLineKind,
   type CustomerPaymentDTO,
   type LinkableQuoteDTO,
   type ProjectOptionsDTO,
@@ -178,6 +181,7 @@ const projectInclude = {
   quote: { select: { id: true, quoteNumber: true } },
   materials: { orderBy: { sortOrder: "asc" } },
   events: { orderBy: { createdAt: "asc" } },
+  changes: { orderBy: { number: "asc" }, include: { lines: { orderBy: { sortOrder: "asc" } } } },
 } satisfies Prisma.SiteProjectInclude;
 
 type ProjectRow = Prisma.SiteProjectGetPayload<{ include: typeof projectInclude }>;
@@ -208,6 +212,43 @@ function toDTO(row: ProjectRow, admin?: AdminExtras): SiteProjectDTO {
     approvedQuantity: num(m.approvedQuantity),
     approvedUnitPricePKR: num(m.approvedUnitPricePKR),
   }));
+  const changes = row.changes.map((c) => {
+    const lines = c.lines.map((l) => ({
+      id: l.id,
+      kind: l.kind as ChangeLineKind,
+      itemGroup: l.itemGroup,
+      itemCode: l.itemCode,
+      name: l.name,
+      unit: l.unit,
+      quantity: l.quantity.toNumber(),
+      proposedUnitPricePKR: l.proposedUnitPricePKR.toNumber(),
+      approvedQuantity: num(l.approvedQuantity),
+      approvedUnitPricePKR: num(l.approvedUnitPricePKR),
+    }));
+    return {
+      id: c.id,
+      number: c.number,
+      status: c.status,
+      description: c.description,
+      requestedBy: c.requestedBy as "ADMIN" | "LABOUR_HEAD",
+      requestedByLabel: c.requestedByLabel,
+      lines,
+      proposedLabourFeePKR: c.proposedLabourFeePKR.toNumber(),
+      proposedMaterialsDeltaPKR: sumChangeLinesPKR(
+        lines.map((l) => ({ kind: l.kind, quantity: l.quantity, unitPricePKR: l.proposedUnitPricePKR })),
+      ),
+      reviewNote: c.reviewNote,
+      labourFeePKR: num(c.labourFeePKR),
+      approvedMaterialsDeltaPKR: num(c.approvedMaterialsDeltaPKR),
+      payoutDeltaPKR: num(c.payoutDeltaPKR),
+      customerExtraPKR: admin ? num(c.customerExtraPKR) : null,
+      customerAgreed: c.customerAgreed,
+      createdAt: c.createdAt.toISOString(),
+      submittedAt: iso(c.submittedAt),
+      reviewedAt: iso(c.reviewedAt),
+    };
+  });
+  const approvedChangesPKR = roundMoney(changes.reduce((sum, c) => sum + (c.status === "APPROVED" ? (c.payoutDeltaPKR ?? 0) : 0), 0));
   return {
     id: row.id,
     projectNumber: row.projectNumber,
@@ -248,6 +289,8 @@ function toDTO(row: ProjectRow, admin?: AdminExtras): SiteProjectDTO {
       note: e.note,
       createdAt: e.createdAt.toISOString(),
     })),
+    changes,
+    originalPayoutPKR: row.payoutPKR === null ? null : roundMoney(row.payoutPKR.toNumber() - approvedChangesPKR),
   };
 }
 
@@ -860,6 +903,12 @@ export async function endSite(engineerId: string, projectId: string, completionN
   const actorLabel = await labourHeadName(engineerId);
 
   await prisma.$transaction(async (tx) => {
+    const open = await tx.siteProjectChange.count({
+      where: { projectId, project: { labourHeadId: engineerId }, status: { in: OPEN_CHANGE_STATUSES } },
+    });
+    if (open > 0) {
+      throw new SiteProjectError("A customer change request is still open on this project. Get it approved or rejected before ending the site.", 409);
+    }
     const moved = await tx.siteProject.updateMany({
       where: { id: projectId, labourHeadId: engineerId, status: "IN_PROGRESS" },
       data: { status: "COMPLETED", completedAt: new Date(), completionNotes },
@@ -868,6 +917,300 @@ export async function endSite(engineerId: string, projectId: string, completionN
     await tx.siteProjectEvent.create({ data: { projectId, type: "COMPLETED", actorLabel, note: completionNotes } });
   });
   return fetchProject(projectId);
+}
+
+// ============================================================================
+// Change requests: a customer customisation on an already approved project.
+// The original approved quotation is never edited. A change is its own
+// maker-checker round (labour head prices it, Super Admin approves it) and an
+// approved change adds its value to the frozen payout in the same transaction.
+// ============================================================================
+
+const changeLineSchema = z.object({
+  kind: z.enum(["ADD", "REMOVE"]),
+  itemGroup: z.string().trim().min(1).max(40).nullish(),
+  itemCode: z.string().trim().min(1).max(80).nullish(),
+  name: z.string().trim().min(1, "Every item needs a name").max(120),
+  unit: z.string().trim().min(1, "Every item needs a unit").max(20),
+  quantity: z.coerce.number().positive("Quantity must be more than 0").max(1_000_000),
+  unitPricePKR: z.coerce.number().positive("Price must be more than 0").max(100_000_000),
+});
+
+const changeItemsSchema = z.object({
+  lines: z.array(changeLineSchema).max(100),
+  /** The labour head's own extra service fee for this change. */
+  labourFeePKR: z.coerce.number().min(0, "Service fee can't be negative").max(100_000_000).default(0),
+});
+export type ChangeItemsInput = z.infer<typeof changeItemsSchema>;
+
+/** Labour head raises a change straight from site. */
+export const raiseChangeSchema = changeItemsSchema.extend({
+  description: z.string().trim().min(3, "Describe what the customer wants").max(2000),
+});
+export type RaiseChangeInput = z.infer<typeof raiseChangeSchema>;
+
+/** Super Admin opens a change: only the customer's request, no prices yet. */
+export const adminChangeSchema = z.object({
+  description: z.string().trim().min(3, "Describe what the customer wants").max(2000),
+});
+
+export const changeItemsInputSchema = changeItemsSchema.refine((v) => v.lines.length > 0, {
+  message: "Add at least one item",
+  path: ["lines"],
+});
+
+const reviewLineSchema = z.object({
+  id: z.string().min(1),
+  approvedQuantity: z.coerce.number().min(0).max(1_000_000),
+  approvedUnitPricePKR: z.coerce.number().min(0).max(100_000_000),
+});
+
+export const changeReviewSchema = z.discriminatedUnion("decision", [
+  z.object({
+    decision: z.literal("APPROVE"),
+    lines: z.array(reviewLineSchema).max(100),
+    labourFeePKR: z.coerce.number().min(0, "Labour fee can't be negative").max(100_000_000),
+    /** What the customer pays extra; may be 0 when the change is free. */
+    customerExtraPKR: z.coerce.number().min(0, "Customer price can't be negative").max(1_000_000_000),
+    /** The Super Admin confirms the customer agreed to the change and its price. */
+    customerAgreed: z.literal(true, { message: "Confirm the customer has agreed to this change first" }),
+    note: z.string().trim().max(1000).nullish(),
+  }),
+  z.object({ decision: z.literal("REVISION"), note: z.string().trim().min(1, "Tell the labour head what to change").max(1000) }),
+  z.object({ decision: z.literal("REJECT"), note: z.string().trim().min(1, "Give a reason for the rejection").max(1000) }),
+]);
+export type ChangeReviewInput = z.infer<typeof changeReviewSchema>;
+
+function toChangeLineCreate(lines: ChangeItemsInput["lines"]) {
+  return lines.map((l, i) => ({
+    sortOrder: i,
+    kind: l.kind,
+    itemGroup: l.itemGroup ?? null,
+    itemCode: l.itemCode ?? null,
+    name: l.name,
+    unit: l.unit,
+    quantity: l.quantity,
+    proposedUnitPricePKR: l.unitPricePKR,
+  }));
+}
+
+/** A change can only be raised on a project that is approved (or running) and
+ *  not yet finished. */
+const CHANGE_ALLOWED_STATUSES: SiteProjectStatus[] = ["APPROVED", "IN_PROGRESS"];
+
+/** Next change number for a project, inside the caller's transaction. The
+ *  (projectId, number) unique index turns a rare simultaneous double-raise
+ *  into a clean 409 instead of two "Change 3" rows. */
+async function nextChangeNumber(tx: Prisma.TransactionClient, projectId: string): Promise<number> {
+  const last = await tx.siteProjectChange.aggregate({ where: { projectId }, _max: { number: true } });
+  return (last._max.number ?? 0) + 1;
+}
+
+async function assertChangeAllowed(tx: Prisma.TransactionClient, projectId: string, engineerId: string | null): Promise<void> {
+  const row = await tx.siteProject.findFirst({
+    where: engineerId ? { id: projectId, labourHeadId: engineerId } : { id: projectId },
+    select: { status: true },
+  });
+  if (!row) throw new SiteProjectError("Project not found.", 404);
+  if (!CHANGE_ALLOWED_STATUSES.includes(row.status)) {
+    throw new SiteProjectError(
+      `Changes can only be raised while the project is approved or in progress (status: ${row.status}). After completion, make a new project.`,
+      409,
+    );
+  }
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
+}
+
+/** Super Admin records the customer's request; the labour head then prices it. */
+export async function openChangeRequest(projectId: string, description: string): Promise<SiteProjectDTO> {
+  const prisma = await getDb();
+  try {
+    await prisma.$transaction(async (tx) => {
+      await assertChangeAllowed(tx, projectId, null);
+      const number = await nextChangeNumber(tx, projectId);
+      await tx.siteProjectChange.create({
+        data: { projectId, number, status: "REQUESTED", description, requestedBy: "ADMIN", requestedByLabel: SUPER_ADMIN_LABEL },
+      });
+      await tx.siteProjectEvent.create({
+        data: { projectId, type: "CHANGE_REQUESTED", actorLabel: SUPER_ADMIN_LABEL, note: `Change ${number}: ${description}` },
+      });
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new SiteProjectError("Another change was just raised. Reload and try again.", 409);
+    throw err;
+  }
+  return fetchProject(projectId, true);
+}
+
+/** Labour head raises a change from site, with its items, for approval. */
+export async function raiseChangeAsLabourHead(engineerId: string, projectId: string, input: RaiseChangeInput): Promise<SiteProjectDTO> {
+  await assertLabourHead(engineerId);
+  if (input.lines.length === 0) throw new SiteProjectError("Add at least one item");
+  const prisma = await getDb();
+  const actorLabel = await labourHeadName(engineerId);
+  try {
+    await prisma.$transaction(async (tx) => {
+      await assertChangeAllowed(tx, projectId, engineerId);
+      const number = await nextChangeNumber(tx, projectId);
+      await tx.siteProjectChange.create({
+        data: {
+          projectId,
+          number,
+          status: "SUBMITTED",
+          description: input.description,
+          requestedBy: "LABOUR_HEAD",
+          requestedByLabel: actorLabel,
+          proposedLabourFeePKR: roundMoney(input.labourFeePKR),
+          submittedAt: new Date(),
+          lines: { create: toChangeLineCreate(input.lines) },
+        },
+      });
+      await tx.siteProjectEvent.create({
+        data: { projectId, type: "CHANGE_SUBMITTED", actorLabel, note: `Change ${number}: ${input.description}` },
+      });
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new SiteProjectError("Another change was just raised. Reload and try again.", 409);
+    throw err;
+  }
+  return fetchProject(projectId);
+}
+
+/** Labour head enters (or, after the Super Admin sent it back, corrects) the
+ *  items and prices of a change and sends it for approval. */
+export async function submitChangeItems(
+  engineerId: string,
+  projectId: string,
+  changeId: string,
+  input: ChangeItemsInput,
+): Promise<SiteProjectDTO> {
+  await assertLabourHead(engineerId);
+  if (input.lines.length === 0) throw new SiteProjectError("Add at least one item");
+  const prisma = await getDb();
+  const actorLabel = await labourHeadName(engineerId);
+  await prisma.$transaction(async (tx) => {
+    const current = await tx.siteProjectChange.findFirst({
+      where: { id: changeId, projectId, project: { labourHeadId: engineerId } },
+      select: { status: true, number: true },
+    });
+    if (!current) throw new SiteProjectError("Change not found.", 404);
+    if (current.status !== "REQUESTED" && current.status !== "REVISION_REQUESTED") {
+      throw new SiteProjectError(`This change can't take items right now (status: ${current.status}).`, 409);
+    }
+    const moved = await tx.siteProjectChange.updateMany({
+      where: { id: changeId, status: current.status },
+      data: { status: "SUBMITTED", submittedAt: new Date(), reviewNote: null, proposedLabourFeePKR: roundMoney(input.labourFeePKR) },
+    });
+    if (moved.count === 0) throw new SiteProjectError("This change was just updated. Reload and try again.", 409);
+    await tx.siteProjectChangeLine.deleteMany({ where: { changeId } });
+    await tx.siteProjectChangeLine.createMany({ data: toChangeLineCreate(input.lines).map((l) => ({ ...l, changeId })) });
+    await tx.siteProjectEvent.create({
+      data: { projectId, type: "CHANGE_SUBMITTED", actorLabel, note: `Change ${current.number}` },
+    });
+  });
+  return fetchProject(projectId);
+}
+
+/** Super Admin decides a submitted change. Approval adds the change's value
+ *  to the frozen payout (and the customer's extra to the customer price) in
+ *  the same transaction, so the totals can never disagree with the changes. */
+export async function reviewChange(projectId: string, changeId: string, input: ChangeReviewInput): Promise<SiteProjectDTO> {
+  const prisma = await getDb();
+  await prisma.$transaction(async (tx) => {
+    const change = await tx.siteProjectChange.findFirst({
+      where: { id: changeId, projectId },
+      select: { status: true, number: true, lines: { select: { id: true, kind: true } } },
+    });
+    if (!change) throw new SiteProjectError("Change not found.", 404);
+    if (change.status !== "SUBMITTED") {
+      throw new SiteProjectError(`This change can't be reviewed right now (status: ${change.status}).`, 409);
+    }
+
+    if (input.decision === "REVISION" || input.decision === "REJECT") {
+      const revision = input.decision === "REVISION";
+      const moved = await tx.siteProjectChange.updateMany({
+        where: { id: changeId, status: "SUBMITTED" },
+        data: { status: revision ? "REVISION_REQUESTED" : "REJECTED", reviewNote: input.note, reviewedAt: new Date() },
+      });
+      if (moved.count === 0) throw new SiteProjectError("This change was just updated. Reload and try again.", 409);
+      await tx.siteProjectEvent.create({
+        data: {
+          projectId,
+          type: revision ? "CHANGE_REVISION_REQUESTED" : "CHANGE_REJECTED",
+          actorLabel: SUPER_ADMIN_LABEL,
+          note: `Change ${change.number}: ${input.note}`,
+        },
+      });
+      return;
+    }
+
+    const project = await tx.siteProject.findUnique({
+      where: { id: projectId },
+      select: { status: true, payoutPKR: true, customerPricePKR: true },
+    });
+    if (!project) throw new SiteProjectError("Project not found.", 404);
+    if (!CHANGE_ALLOWED_STATUSES.includes(project.status) || project.payoutPKR === null) {
+      throw new SiteProjectError(`This project can't take a change right now (status: ${project.status}).`, 409);
+    }
+    const submitted = new Map(input.lines.map((l) => [l.id, l]));
+    if (change.lines.length !== submitted.size || change.lines.some((l) => !submitted.has(l.id))) {
+      throw new SiteProjectError("The item list changed. Reload and review again.", 409);
+    }
+    const materialsDelta = sumChangeLinesPKR(
+      change.lines.map((l) => {
+        const a = submitted.get(l.id)!;
+        return { kind: l.kind as ChangeLineKind, quantity: a.approvedQuantity, unitPricePKR: a.approvedUnitPricePKR };
+      }),
+    );
+    const labourFee = roundMoney(input.labourFeePKR);
+    const payoutDelta = roundMoney(materialsDelta + labourFee);
+    const newPayout = roundMoney(project.payoutPKR.toNumber() + payoutDelta);
+    if (newPayout <= 0) throw new SiteProjectError("This change would take the payout to zero or below.");
+
+    const moved = await tx.siteProjectChange.updateMany({
+      where: { id: changeId, status: "SUBMITTED" },
+      data: {
+        status: "APPROVED",
+        reviewedAt: new Date(),
+        reviewNote: input.note || null,
+        labourFeePKR: labourFee,
+        approvedMaterialsDeltaPKR: materialsDelta,
+        payoutDeltaPKR: payoutDelta,
+        customerExtraPKR: roundMoney(input.customerExtraPKR),
+        customerAgreed: true,
+      },
+    });
+    if (moved.count === 0) throw new SiteProjectError("This change was just updated. Reload and try again.", 409);
+    for (const l of input.lines) {
+      await tx.siteProjectChangeLine.update({
+        where: { id: l.id },
+        data: { approvedQuantity: l.approvedQuantity, approvedUnitPricePKR: l.approvedUnitPricePKR },
+      });
+    }
+    await tx.siteProject.update({
+      where: { id: projectId },
+      data: {
+        payoutPKR: newPayout,
+        // Only add to a customer price that was already set: an extra on its
+        // own would be taken for the whole job's price.
+        ...(input.customerExtraPKR > 0 && project.customerPricePKR !== null
+          ? { customerPricePKR: roundMoney(project.customerPricePKR.toNumber() + input.customerExtraPKR) }
+          : {}),
+      },
+    });
+    await tx.siteProjectEvent.create({
+      data: {
+        projectId,
+        type: "CHANGE_APPROVED",
+        actorLabel: SUPER_ADMIN_LABEL,
+        note: joinNotes(`Change ${change.number}: payout ${payoutDelta >= 0 ? "+" : "-"}${rupees(Math.abs(payoutDelta))}`, input.note),
+      },
+    });
+  });
+  return fetchProject(projectId, true);
 }
 
 // ============================================================================
