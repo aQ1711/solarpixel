@@ -8,7 +8,10 @@ import {
   BATTERY_CHECKS,
   INVERTER_CHECKS,
   CHECKLIST_ITEMS,
+  PHOTO_PROMPT,
+  PHOTO_REQUIRED_ITEMS,
   READING_FIELDS,
+  VOLTAGE_PHOTO_POINT,
   type CheckResult,
   type PublicInspectionDTO,
   type ReadingKey,
@@ -39,11 +42,6 @@ interface BatteryState {
   checks: UnitAnswers;
 }
 const blankChecks = (defs: readonly { id: string }[]): UnitAnswers => Object.fromEntries(defs.map((d) => [d.id, { result: null, remark: "" }]));
-interface DefectFile {
-  key: number;
-  file: File;
-  caption: string;
-}
 
 export default function InspectClient() {
   const params = useSearchParams();
@@ -193,9 +191,9 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   const [notes, setNotes] = useState("");
   const [walkthrough, setWalkthrough] = useState<File | null>(null);
   const [inverterPhoto, setInverterPhoto] = useState<File | null>(null);
-  const [dbPhoto, setDbPhoto] = useState<File | null>(null);
-  const [defects, setDefects] = useState<DefectFile[]>([]);
-  const defectKey = useRef(0);
+  // Photos by place: "site:earthing", "reading:voltage", "inv:<unit key>:<check>", "bat:<unit key>:<check>".
+  const [photos, setPhotos] = useState<Record<string, File[]>>({});
+  const setPhotosFor = (key: string) => (files: File[]) => setPhotos((p) => ({ ...p, [key]: files }));
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [phase, setPhase] = useState("");
@@ -203,7 +201,6 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   const [submitted, setSubmitted] = useState(false);
 
   const unanswered = CHECKLIST_ITEMS.filter((i) => !answers[i.id].result).length;
-  const issueCount = CHECKLIST_ITEMS.filter((i) => answers[i.id].result === "ISSUE").length;
 
   const unitUnanswered =
     inverters.reduce((n, u) => n + INVERTER_CHECKS.filter((c) => !u.checks[c.id].result).length, 0) +
@@ -247,13 +244,26 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
         if (c) return goTo(`bat-${u.key}-${c.id}`, `Answer every battery check. ${unitUnanswered} left.`);
       }
     }
+    for (const item of CHECKLIST_ITEMS) {
+      const r = answers[item.id].result;
+      if (PHOTO_REQUIRED_ITEMS.includes(item.id) && r !== "NA" && !photos[`site:${item.id}`]?.length) {
+        return goTo(`photo-site-${item.id}`, "Add the photo shown in red.");
+      }
+    }
+    if (!photos[VOLTAGE_PHOTO_POINT]?.length) return goTo("photo-reading-voltage", "Add a photo of the voltage reading.");
     if (inspector.trim().length < 2) return goTo("inspector", "Enter your name.");
 
-    const files: { kind: string; file: File; caption: string }[] = [];
+    const files: { kind: string; point?: string; file: File; caption: string }[] = [];
     if (walkthrough) files.push({ kind: "walkthrough", file: walkthrough, caption: "Full roof, structure and panel walkthrough" });
-    if (inverterPhoto) files.push({ kind: "inverter", file: inverterPhoto, caption: "Inverter screen showing generation" });
-    if (dbPhoto) files.push({ kind: "dbBox", file: dbPhoto, caption: "Open DB box: breakers and wiring" });
-    defects.forEach((d) => files.push({ kind: "defect", file: d.file, caption: d.caption }));
+    if (inverterPhoto) files.push({ kind: "inverter", point: "inverter", file: inverterPhoto, caption: "Inverter screen showing generation" });
+    const attach = (key: string, point: string, caption: string) => (photos[key] ?? []).forEach((file) => files.push({ kind: "evidence", point, file, caption }));
+    for (const item of CHECKLIST_ITEMS) {
+      const r = answers[item.id].result;
+      if (r !== "NA" && (PHOTO_REQUIRED_ITEMS.includes(item.id) || r === "ISSUE")) attach(`site:${item.id}`, `site:${item.id}`, item.label);
+    }
+    attach(VOLTAGE_PHOTO_POINT, VOLTAGE_PHOTO_POINT, "Voltage reading");
+    inverters.forEach((u, i) => INVERTER_CHECKS.forEach((c) => u.checks[c.id].result === "ISSUE" && attach(`inv:${u.key}:${c.id}`, `inv${i}:${c.id}`, c.label)));
+    if (batteryMode === "yes") batteries.forEach((u, i) => BATTERY_CHECKS.forEach((c) => u.checks[c.id].result === "ISSUE" && attach(`bat:${u.key}:${c.id}`, `bat${i}:${c.id}`, c.label)));
 
     setProgress(0);
     setPhase("Preparing files");
@@ -301,7 +311,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
             });
             loaded[i] = f.file.size;
             report();
-            results[i] = { kind: f.kind, url: blob.url, isVideo: f.file.type.startsWith("video/"), caption: f.caption };
+            results[i] = { kind: f.kind, point: f.point, url: blob.url, isVideo: f.file.type.startsWith("video/"), caption: f.caption };
           }
         };
         await Promise.all(Array.from({ length: Math.min(3, prepared.length) }, worker));
@@ -311,7 +321,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
       } else {
         prepared.forEach((f, i) => {
           form.append(`f_${i}`, f.file);
-          media.push({ kind: f.kind, field: `f_${i}`, caption: f.caption });
+          media.push({ kind: f.kind, point: f.point, field: `f_${i}`, caption: f.caption });
         });
       }
 
@@ -427,6 +437,16 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                 aria-label={`Remark for ${item.label}`}
                 className={`${INPUT} mt-3 h-11 text-[15px]`}
               />
+              {a.result && a.result !== "NA" && (PHOTO_REQUIRED_ITEMS.includes(item.id) || a.result === "ISSUE") && (
+                <PhotoSlot
+                  id={`photo-site-${item.id}`}
+                  title={PHOTO_PROMPT[item.id] ?? "Photo of the issue"}
+                  required={PHOTO_REQUIRED_ITEMS.includes(item.id)}
+                  missing={showMissing && PHOTO_REQUIRED_ITEMS.includes(item.id) && !photos[`site:${item.id}`]?.length}
+                  files={photos[`site:${item.id}`] ?? []}
+                  onChange={setPhotosFor(`site:${item.id}`)}
+                />
+              )}
             </div>
           );
         })}
@@ -457,6 +477,8 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                 key={c.id}
                 id={`inv-${u.key}-${c.id}`}
                 missing={showMissing && !u.checks[c.id].result}
+                files={photos[`inv:${u.key}:${c.id}`] ?? []}
+                onFiles={setPhotosFor(`inv:${u.key}:${c.id}`)}
                 label={c.label}
                 answer={u.checks[c.id]}
                 onChange={(a) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, checks: { ...x.checks, [c.id]: a } } : x)))}
@@ -517,7 +539,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                     <TextField label="Temperature (C)" inputMode="decimal" value={u.tempC} onChange={(v) => patch({ tempC: v })} />
                   </div>
                   {BATTERY_CHECKS.map((c) => (
-                    <UnitCheckRow key={c.id} id={`bat-${u.key}-${c.id}`} missing={showMissing && !u.checks[c.id].result} label={c.label} answer={u.checks[c.id]} onChange={(a) => patch({ checks: { ...u.checks, [c.id]: a } })} />
+                    <UnitCheckRow key={c.id} id={`bat-${u.key}-${c.id}`} missing={showMissing && !u.checks[c.id].result} files={photos[`bat:${u.key}:${c.id}`] ?? []} onFiles={setPhotosFor(`bat:${u.key}:${c.id}`)} label={c.label} answer={u.checks[c.id]} onChange={(a) => patch({ checks: { ...u.checks, [c.id]: a } })} />
                   ))}
                 </div>
               );
@@ -546,53 +568,20 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
             />
           </div>
         ))}
+        <PhotoSlot
+          id="photo-reading-voltage"
+          title="Meter or inverter screen showing the volts"
+          required
+          missing={showMissing && !photos[VOLTAGE_PHOTO_POINT]?.length}
+          files={photos[VOLTAGE_PHOTO_POINT] ?? []}
+          onChange={setPhotosFor(VOLTAGE_PHOTO_POINT)}
+        />
       </section>
 
       <section className={`${CARD} space-y-4`}>
-        <h2 className="text-lg font-semibold">Photos and videos</h2>
+        <h2 className="text-lg font-semibold">More files</h2>
         <FilePick label="Full walkthrough video" hint="Roof, structure, panels. Keep it under 2 minutes" accept="video/*" file={walkthrough} onFile={setWalkthrough} video />
         <FilePick label="Inverter screen photo" hint="Showing generation" accept="image/*" file={inverterPhoto} onFile={setInverterPhoto} />
-        <FilePick label="Open DB box photo" hint="Breakers and wiring" accept="image/*" file={dbPhoto} onFile={setDbPhoto} />
-
-        <div className="space-y-2">
-          <p className="text-sm font-medium text-slate-700">Defect close-ups{issueCount > 0 ? ` (${issueCount} issue${issueCount > 1 ? "s" : ""} marked)` : ""}</p>
-          {defects.map((d) => (
-            <div key={d.key} className="flex items-center gap-2 rounded-xl border border-slate-200 p-2">
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="truncate text-xs text-slate-500">{d.file.name}</p>
-                <input
-                  value={d.caption}
-                  onChange={(e) => setDefects((list) => list.map((x) => (x.key === d.key ? { ...x, caption: e.target.value } : x)))}
-                  placeholder="What is this defect?"
-                  maxLength={160}
-                  aria-label="Defect caption"
-                  className={`${INPUT} h-10 text-[15px]`}
-                />
-              </div>
-              <button
-                type="button"
-                aria-label="Remove this file"
-                onClick={() => setDefects((list) => list.filter((x) => x.key !== d.key))}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-          ))}
-          <label className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 text-[15px] font-medium text-slate-700 active:bg-slate-50">
-            <Plus className="h-5 w-5" /> Add defect photo or video
-            <input
-              type="file"
-              accept="image/*,video/*"
-              className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) setDefects((list) => [...list, { key: (defectKey.current += 1), file: f, caption: "" }]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </div>
       </section>
 
       <section className={`${CARD} space-y-4`}>
@@ -638,6 +627,72 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   );
 }
 
+/** Photos for one check: thumbnails of what is attached plus an add button. */
+function PhotoSlot({
+  id,
+  title,
+  files,
+  onChange,
+  required,
+  missing,
+}: {
+  id: string;
+  title: string;
+  files: File[];
+  onChange: (f: File[]) => void;
+  required?: boolean;
+  missing?: boolean;
+}) {
+  const [urls, setUrls] = useState<string[]>([]);
+  useEffect(() => {
+    const u = files.map((f) => URL.createObjectURL(f));
+    setTimeout(() => setUrls(u), 0);
+    return () => u.forEach((x) => URL.revokeObjectURL(x));
+  }, [files]);
+  return (
+    <div id={id} className={`mt-3 scroll-mt-24 rounded-xl border p-3 ${missing ? "border-red-500 bg-red-50 ring-2 ring-red-200" : "border-dashed border-slate-300 bg-slate-50"}`}>
+      <p className="text-sm font-medium text-slate-800">
+        {title}
+        {required && <span className="ml-1 text-red-600">*</span>}
+      </p>
+      {files.length > 0 && (
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {files.map((f, i) => (
+            <div key={f.name + i} className="relative aspect-square overflow-hidden rounded-lg border border-slate-200 bg-white">
+              {urls[i] && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={urls[i]} alt="" className="h-full w-full object-cover" />
+              )}
+              <button
+                type="button"
+                aria-label="Remove photo"
+                onClick={() => onChange(files.filter((_, j) => j !== i))}
+                className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <label className="mt-2 flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white text-[15px] font-medium text-slate-700 active:bg-slate-50">
+        <Camera className="h-5 w-5" /> {files.length ? "Take another photo" : "Take photo"}
+        <input
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only"
+          onChange={(e) => {
+            const picked = Array.from(e.target.files ?? []);
+            if (picked.length) onChange([...files, ...picked]);
+            e.target.value = "";
+          }}
+        />
+      </label>
+    </div>
+  );
+}
+
 function TextField({ label, value, onChange, inputMode }: { label: string; value: string; onChange: (v: string) => void; inputMode?: "decimal" }) {
   return (
     <label className="block">
@@ -647,7 +702,7 @@ function TextField({ label, value, onChange, inputMode }: { label: string; value
   );
 }
 
-function UnitCheckRow({ id, missing, label, answer, onChange }: { id: string; missing: boolean; label: string; answer: Answer; onChange: (a: Answer) => void }) {
+function UnitCheckRow({ id, missing, label, answer, onChange, files, onFiles }: { id: string; missing: boolean; label: string; answer: Answer; onChange: (a: Answer) => void; files: File[]; onFiles: (f: File[]) => void }) {
   return (
     <div id={id} className={`scroll-mt-24 rounded-xl border p-3 ${answer.result === "ISSUE" ? "border-red-300 bg-red-50/40" : "border-slate-200"} ${missing ? "border-red-500 ring-2 ring-red-200" : ""}`}>
       <p className="text-[15px] font-medium leading-snug">{label}</p>
@@ -670,6 +725,7 @@ function UnitCheckRow({ id, missing, label, answer, onChange }: { id: string; mi
         aria-label={`Remark for ${label}`}
         className={`${INPUT} mt-2 h-11 text-[15px]`}
       />
+      {answer.result === "ISSUE" && <PhotoSlot id={`photo-${id}`} title="Photo of the issue" files={files} onChange={onFiles} />}
     </div>
   );
 }
@@ -737,10 +793,11 @@ function FilePick({
         </div>
       ) : (
         <label className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 text-[15px] font-medium text-slate-700 active:bg-slate-50">
-          <Icon className="h-5 w-5" /> {video ? "Record or choose video" : "Take or choose photo"}
+          <Icon className="h-5 w-5" /> {video ? "Record video" : "Take photo"}
           <input
             type="file"
             accept={accept}
+            capture="environment"
             className="sr-only"
             onChange={(e) => {
               onFile(e.target.files?.[0] ?? null);

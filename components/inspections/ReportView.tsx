@@ -1,7 +1,7 @@
 import { CheckCircle2, Star } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import {
-  MEDIA_KIND_LABEL,
+  EVIDENCE_GROUPS,
   OVERALL_STATUS_LABEL,
   BATTERY_CHECKS,
   INVERTER_CHECKS,
@@ -52,6 +52,21 @@ const RESULT_PILL = {
   NA: "bg-stone-100 text-stone-600 ring-stone-200",
 } as const;
 
+function PhotoGrid({ items, showCaption }: { items: { url: string; caption: string; kind: string }[]; showCaption?: boolean }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+      {items.map((m, i) => (
+        <figure key={m.url + i} className="print:break-inside-avoid">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={m.url} alt={m.caption} className="aspect-[4/3] w-full rounded-xl border border-stone-200 object-cover" />
+          {showCaption && m.caption && <figcaption className="mt-1 text-xs leading-snug text-stone-600">{m.caption}</figcaption>}
+        </figure>
+      ))}
+    </div>
+  );
+}
+
 function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-PK", { day: "numeric", month: "long", year: "numeric" });
 }
@@ -63,7 +78,17 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
   const inverters = data.inverters ?? [];
   const batteries = data.batteries ?? [];
   const media = data.media ?? [];
-  const photos = media.filter((m) => !m.isVideo);
+  // Where each photo belongs. Records from before photos were tied to checks have no point.
+  const pointOf = (m: (typeof media)[number]) =>
+    m.point ?? (m.kind === "inverter" ? "inverter" : m.kind === "dbBox" ? "site:dbBox" : m.kind === "defect" ? "legacy" : null);
+  const photos = media.filter((m) => !m.isVideo && pointOf(m));
+  const photosAt = (point: string) => photos.filter((m) => pointOf(m) === point);
+  // A failed check shows its photos under Findings, so they are not repeated in the evidence section.
+  const shownInFindings = new Set(defects.map((d) => d.key));
+  const evidence = [
+    ...EVIDENCE_GROUPS.filter((g) => !shownInFindings.has(g.point)).map((g) => ({ label: g.label, items: photosAt(g.point) })),
+    { label: "Defect photos", items: photosAt("legacy") },
+  ].filter((g) => g.items.length > 0);
   const readings = data.readings ?? {};
   const inspectedOn = fmtDate(data.completedAt ?? data.scheduledDate);
   const panels =
@@ -214,6 +239,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                       {d.label}
                     </p>
                     {d.remark && <p className="mt-0.5 text-sm text-stone-600">{d.remark}</p>}
+                    <PhotoGrid items={photosAt(d.key)} />
                   </li>
                 ))}
               </ol>
@@ -285,22 +311,17 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
             </div>
           </div>
 
-          {photos.length > 0 && (
+          {evidence.length > 0 && (
             <div className={SECTION}>
               <p className={HEADING}>Photo Evidence</p>
-              {photos.length > 0 && (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {photos.map((m, i) => (
-                    <figure key={m.url + i} className="print:break-inside-avoid">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={m.url} alt={m.caption || MEDIA_KIND_LABEL[m.kind]} className="aspect-[4/3] w-full rounded-xl border border-stone-200 object-cover" />
-                      <figcaption className="mt-1.5 text-xs leading-snug text-stone-600">
-                        {m.caption || MEDIA_KIND_LABEL[m.kind]}
-                      </figcaption>
-                    </figure>
-                  ))}
-                </div>
-              )}
+              <div className="space-y-4">
+                {evidence.map((g) => (
+                  <div key={g.label} className="print:break-inside-avoid">
+                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-stone-500">{g.label}</p>
+                    <PhotoGrid items={g.items} showCaption={g.label === "Defect photos"} />
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

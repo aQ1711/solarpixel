@@ -15,6 +15,31 @@ export const CHECKLIST_ITEMS = [
   { id: "labels", priority: "LOW", label: "Cables properly labelled (+/- / Strings)" },
   { id: "dbBox", priority: "HIGH", label: "AC/DC breakers, SPD, and switches fitted properly in DB box" },
   { id: "earthing", priority: "HIGH", label: "Earthing wire connected to frame, inverter, and earth pit" },
+  { id: "lightningArrestor", priority: "MEDIUM", label: "Lightning arrestor fitted and connected to earth" },
+] as const;
+
+/**
+ * Checks that need a photo whenever they are answered OK or Issue Found
+ * (N/A needs none). Every other check only takes a photo when it fails.
+ */
+export const PHOTO_REQUIRED_ITEMS: readonly string[] = ["earthing", "dbBox", "lightningArrestor"];
+
+/** Short names for the photo prompts on the field form. */
+export const PHOTO_PROMPT: Record<string, string> = {
+  earthing: "Earth pit and connection, with the earth meter reading",
+  dbBox: "Open DB box showing breakers and wiring",
+  lightningArrestor: "Each lightning arrestor, one photo per unit",
+};
+
+export const VOLTAGE_PHOTO_POINT = "reading:voltage";
+
+/** Evidence groups shown on the report, in this order. A photo's `point` says where it belongs. */
+export const EVIDENCE_GROUPS = [
+  { point: "site:earthing", label: "Earthing" },
+  { point: "site:lightningArrestor", label: "Lightning arrestors" },
+  { point: VOLTAGE_PHOTO_POINT, label: "Voltage reading" },
+  { point: "site:dbBox", label: "DB box and wiring" },
+  { point: "inverter", label: "Inverter screen" },
 ] as const;
 
 export type DefectPriority = "HIGH" | "MEDIUM" | "LOW";
@@ -91,16 +116,19 @@ export const OVERALL_STATUS_LABEL: Record<OverallStatus, string> = {
   CRITICAL: "Critical Issues",
 };
 
-export type MediaKind = "walkthrough" | "inverter" | "dbBox" | "defect";
+export type MediaKind = "walkthrough" | "inverter" | "dbBox" | "defect" | "evidence";
 export const MEDIA_KIND_LABEL: Record<MediaKind, string> = {
   walkthrough: "Full walkthrough video",
   inverter: "Inverter screen",
   dbBox: "Open DB box",
   defect: "Defect close-up",
+  evidence: "Evidence photo",
 };
 
 export interface InspectionMedia {
   kind: MediaKind;
+  /** Which check this photo belongs to: "site:earthing", "inv0:screen", "bat1:terminals", "reading:voltage", "inverter". Older records have none. */
+  point?: string;
   url: string;
   caption: string;
   isVideo: boolean;
