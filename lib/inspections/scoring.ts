@@ -137,6 +137,7 @@ export function collectItems(d: Pick<InspectionDTO, "checklist" | "inverters" | 
     labels: "electrical",
     dbBox: "electrical",
     earthing: "earthing",
+    lightningArrestor: "earthing",
   };
   for (const c of d.checklist ?? []) {
     const def = CHECKLIST_ITEMS.find((i) => i.id === c.id);

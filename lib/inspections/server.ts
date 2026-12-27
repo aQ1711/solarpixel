@@ -8,6 +8,8 @@ import { scoreInspection } from "@/lib/inspections/scoring";
 import {
   CHECKLIST_ITEMS,
   READING_FIELDS,
+  PHOTO_REQUIRED_ITEMS,
+  VOLTAGE_PHOTO_POINT,
   BATTERY_CHECKS,
   INVERTER_CHECKS,
   type BatteryUnit,
@@ -204,7 +206,9 @@ const submitPayloadSchema = z.object({
   media: z
     .array(
       z.object({
-        kind: z.enum(["walkthrough", "inverter", "dbBox", "defect"]),
+        kind: z.enum(["walkthrough", "inverter", "dbBox", "defect", "evidence"]),
+        // Which check the photo belongs to, for example "site:earthing" or "inv0:screen".
+        point: z.string().regex(/^[A-Za-z0-9:_-]{1,40}$/).optional(),
         // Either a file part in this same form (local dev) or a Blob URL the phone already uploaded.
         field: z.string().optional(),
         url: z.string().url().optional(),
@@ -212,7 +216,7 @@ const submitPayloadSchema = z.object({
         caption: z.string().trim().max(160).default(""),
       }),
     )
-    .max(40, "Too many files in one go")
+    .max(80, "Too many files in one go")
     .default([]),
 });
 
@@ -265,7 +269,7 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
       if (u.protocol !== "https:" || !u.hostname.endsWith(".public.blob.vercel-storage.com") || !u.pathname.startsWith(`/inspections/${code}/`)) {
         throw new InspectionError("One of the uploaded files was not accepted. Please upload it again.");
       }
-      media.push({ kind: m.kind as MediaKind, url: m.url, caption: m.caption, isVideo: Boolean(m.isVideo) });
+      media.push({ kind: m.kind as MediaKind, point: m.point, url: m.url, caption: m.caption, isVideo: Boolean(m.isVideo) });
       continue;
     }
     if (!m.field) continue;
@@ -273,12 +277,21 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
     if (!(file instanceof File) || file.size === 0) continue;
     try {
       const saved = await saveInspectionMedia(file, `inspections/${existing.id}`);
-      media.push({ kind: m.kind as MediaKind, url: saved.url, caption: m.caption, isVideo: saved.isVideo });
+      media.push({ kind: m.kind as MediaKind, point: m.point, url: saved.url, caption: m.caption, isVideo: saved.isVideo });
     } catch (err) {
       if (err instanceof UploadValidationError) throw new InspectionError(err.message);
       throw err;
     }
   }
+
+  // Required evidence: the same rule the field form shows, enforced here too.
+  const hasPhoto = (point: string) => media.some((m) => m.point === point && !m.isVideo);
+  for (const c of checklist) {
+    if (PHOTO_REQUIRED_ITEMS.includes(c.id) && c.result !== "NA" && !hasPhoto(`site:${c.id}`)) {
+      throw new InspectionError(`Add a photo for: ${c.label}.`);
+    }
+  }
+  if (!hasPhoto(VOLTAGE_PHOTO_POINT)) throw new InspectionError("Add a photo of the voltage reading.");
 
   // Conditional update so two phones submitting the same ticket can't both win.
   const computed = scoreInspection({
