@@ -41,6 +41,20 @@ interface BatteryState {
   tempC: string;
   checks: UnitAnswers;
 }
+type FileStatus = "up" | "done" | "error" | "local";
+interface Job {
+  state: FileStatus;
+  /** The file actually sent: photos are shrunk first. */
+  file: File;
+  loaded: number;
+  url: string;
+  promise: Promise<void>;
+}
+// Upload jobs live outside the component so they keep running whatever re-renders happen.
+const jobs = new Map<File, Job>();
+const storageChecks = new Map<string, Promise<boolean>>();
+const fileKey = (f: File) => `${f.name}:${f.size}:${f.lastModified}`;
+
 const blankChecks = (defs: readonly { id: string }[]): UnitAnswers => Object.fromEntries(defs.map((d) => [d.id, { result: null, remark: "" }]));
 
 export default function InspectClient() {
@@ -193,7 +207,65 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   const [inverterPhoto, setInverterPhoto] = useState<File | null>(null);
   // Photos by place: "site:earthing", "reading:voltage", "inv:<unit key>:<check>", "bat:<unit key>:<check>".
   const [photos, setPhotos] = useState<Record<string, File[]>>({});
-  const setPhotosFor = (key: string) => (files: File[]) => setPhotos((p) => ({ ...p, [key]: files }));
+  // Background uploads: every photo or video starts uploading the moment it is
+  // taken, so Submit only has to wait for whatever is still in flight.
+  const [fileStatus, setFileStatus] = useState<Record<string, FileStatus>>({});
+  const storageEnabled = () => {
+    let p = storageChecks.get(visit.ticketCode);
+    if (!p) {
+      p = fetch(`/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`)
+        .then((r) => r.json())
+        .then((c: { enabled?: boolean }) => Boolean(c.enabled))
+        .catch(() => false);
+      storageChecks.set(visit.ticketCode, p);
+    }
+    return p;
+  };
+  function startJob(file: File): Job {
+    const existing = jobs.get(file);
+    if (existing && existing.state !== "error") return existing;
+    const key = fileKey(file);
+    const job: Job = { state: "up", file, loaded: 0, url: "", promise: Promise.resolve() };
+    const mark = (state: FileStatus) => {
+      job.state = state;
+      setFileStatus((m) => ({ ...m, [key]: state }));
+    };
+    job.promise = (async () => {
+      try {
+        job.file = await shrinkImage(file);
+        if (!(await storageEnabled())) return mark("local");
+        const safe = job.file.name.replace(/[^a-zA-Z0-9._-]/g, "_") || "file";
+        const blob = await upload(`inspections/${visit.ticketCode}/${safe}`, job.file, {
+          access: "public",
+          handleUploadUrl: `/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`,
+          multipart: job.file.size > 8 * 1024 * 1024,
+          onUploadProgress: (e) => {
+            job.loaded = (e.percentage / 100) * job.file.size;
+          },
+        });
+        job.url = blob.url;
+        job.loaded = job.file.size;
+        mark("done");
+      } catch {
+        mark("error");
+      }
+    })();
+    jobs.set(file, job);
+    setFileStatus((m) => ({ ...m, [key]: "up" }));
+    return job;
+  }
+  const setPhotosFor = (key: string) => (files: File[]) => {
+    files.forEach((f) => startJob(f));
+    setPhotos((p) => ({ ...p, [key]: files }));
+  };
+  const pickWalkthrough = (f: File | null) => {
+    if (f) startJob(f);
+    setWalkthrough(f);
+  };
+  const pickInverterPhoto = (f: File | null) => {
+    if (f) startJob(f);
+    setInverterPhoto(f);
+  };
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [phase, setPhase] = useState("");
@@ -266,64 +338,50 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
     if (batteryMode === "yes") batteries.forEach((u, i) => BATTERY_CHECKS.forEach((c) => u.checks[c.id].result === "ISSUE" && attach(`bat:${u.key}:${c.id}`, `bat${i}:${c.id}`, c.label)));
 
     setProgress(0);
-    setPhase("Preparing files");
+    setPhase("Uploading");
     try {
-      // Shrink photos on the phone first. Full-size camera photos are 5 to 10 MB
-      // each and are what makes the upload slow.
-      const prepared = await Promise.all(files.map(async (f) => ({ ...f, file: await shrinkImage(f.file) })));
-
-      // Is cloud storage set up here? On a laptop without it we fall back to a plain upload.
-      const cfg = (await fetch(`/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`).then((r) => r.json())) as { enabled?: boolean };
+      const enabled = await storageEnabled();
       const form = new FormData();
       const media: Record<string, unknown>[] = [];
-      const totalBytes = prepared.reduce((n, f) => n + f.file.size, 0);
+
+      // Most files are already uploaded or on their way. Wait for the rest,
+      // trying any that failed once more.
+      let ready: Job[] = [];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        ready = files.map((f) => startJob(f.file));
+        const total = ready.reduce((n, j) => n + j.file.size, 0) || 1;
+        const tick = setInterval(() => setProgress(Math.min(99, Math.round((ready.reduce((n, j) => n + (j.state === "up" ? j.loaded : j.file.size), 0) / total) * 100))), 250);
+        try {
+          await Promise.all(ready.map((j) => j.promise));
+        } finally {
+          clearInterval(tick);
+        }
+        if (ready.every((j) => j.state !== "error")) break;
+      }
+      if (ready.some((j) => j.state === "error")) {
+        setProgress(null);
+        setPhase("");
+        return setError("A file did not upload. Check your connection and press Submit again.");
+      }
 
       // Without cloud storage the files would go through the server, which
       // rejects anything over about 4 MB. Say so now instead of failing after a long wait.
-      if (!cfg.enabled && totalBytes > 4 * 1024 * 1024 && window.location.hostname !== "localhost") {
+      const totalBytes = ready.reduce((n, j) => n + j.file.size, 0);
+      if (!enabled && totalBytes > 4 * 1024 * 1024 && window.location.hostname !== "localhost") {
         setProgress(null);
         setPhase("");
         return setError("File upload is not ready yet. Please tell the office. You can submit without the video for now.");
       }
-      setPhase("Uploading");
-
-      if (cfg.enabled) {
-        // Straight to storage so a big video never hits the server's request
-        // size limit. Photos are shrunk first and files go up three at a time.
-        const total = prepared.reduce((n, f) => n + f.file.size, 0) || 1;
-        const loaded = prepared.map(() => 0);
-        const report = () => setProgress(Math.min(99, Math.round((loaded.reduce((a, b) => a + b, 0) / total) * 100)));
-        const results: (Record<string, unknown> | null)[] = prepared.map(() => null);
-        let next = 0;
-        const worker = async () => {
-          while (next < prepared.length) {
-            const i = next++;
-            const f = prepared[i];
-            const safe = f.file.name.replace(/[^a-zA-Z0-9._-]/g, "_") || "file";
-            const blob = await upload(`inspections/${visit.ticketCode}/${safe}`, f.file, {
-              access: "public",
-              handleUploadUrl: `/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`,
-              multipart: f.file.size > 8 * 1024 * 1024,
-              onUploadProgress: (e) => {
-                loaded[i] = (e.percentage / 100) * f.file.size;
-                report();
-              },
-            });
-            loaded[i] = f.file.size;
-            report();
-            results[i] = { kind: f.kind, point: f.point, url: blob.url, isVideo: f.file.type.startsWith("video/"), caption: f.caption };
-          }
-        };
-        await Promise.all(Array.from({ length: Math.min(3, prepared.length) }, worker));
-        results.forEach((r) => r && media.push(r));
-        setProgress(100);
-        setPhase("Saving");
-      } else {
-        prepared.forEach((f, i) => {
-          form.append(`f_${i}`, f.file);
+      setProgress(100);
+      setPhase("Saving");
+      files.forEach((f, i) => {
+        const j = ready[i];
+        if (enabled) media.push({ kind: f.kind, point: f.point, url: j.url, isVideo: f.file.type.startsWith("video/"), caption: f.caption });
+        else {
+          form.append(`f_${i}`, j.file);
           media.push({ kind: f.kind, point: f.point, field: `f_${i}`, caption: f.caption });
-        });
-      }
+        }
+      });
 
       form.append(
         "payload",
@@ -356,7 +414,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
       );
       // XHR so the plain (no cloud storage) path shows a real percentage too.
       const res = await postForm(`/api/inspect/${encodeURIComponent(visit.ticketCode)}`, form, (pct) => {
-        if (!cfg.enabled) setProgress(pct);
+        if (!enabled) setProgress(pct);
       });
       if (!res.ok) {
         let msg = "Could not submit. Please try again.";
@@ -445,6 +503,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                   missing={showMissing && PHOTO_REQUIRED_ITEMS.includes(item.id) && !photos[`site:${item.id}`]?.length}
                   files={photos[`site:${item.id}`] ?? []}
                   onChange={setPhotosFor(`site:${item.id}`)}
+                  statusOf={(f) => fileStatus[fileKey(f)]}
                 />
               )}
             </div>
@@ -479,6 +538,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                 missing={showMissing && !u.checks[c.id].result}
                 files={photos[`inv:${u.key}:${c.id}`] ?? []}
                 onFiles={setPhotosFor(`inv:${u.key}:${c.id}`)}
+                statusOf={(f) => fileStatus[fileKey(f)]}
                 label={c.label}
                 answer={u.checks[c.id]}
                 onChange={(a) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, checks: { ...x.checks, [c.id]: a } } : x)))}
@@ -539,7 +599,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                     <TextField label="Temperature (C)" inputMode="decimal" value={u.tempC} onChange={(v) => patch({ tempC: v })} />
                   </div>
                   {BATTERY_CHECKS.map((c) => (
-                    <UnitCheckRow key={c.id} id={`bat-${u.key}-${c.id}`} missing={showMissing && !u.checks[c.id].result} files={photos[`bat:${u.key}:${c.id}`] ?? []} onFiles={setPhotosFor(`bat:${u.key}:${c.id}`)} label={c.label} answer={u.checks[c.id]} onChange={(a) => patch({ checks: { ...u.checks, [c.id]: a } })} />
+                    <UnitCheckRow key={c.id} id={`bat-${u.key}-${c.id}`} missing={showMissing && !u.checks[c.id].result} files={photos[`bat:${u.key}:${c.id}`] ?? []} onFiles={setPhotosFor(`bat:${u.key}:${c.id}`)} statusOf={(f) => fileStatus[fileKey(f)]} label={c.label} answer={u.checks[c.id]} onChange={(a) => patch({ checks: { ...u.checks, [c.id]: a } })} />
                   ))}
                 </div>
               );
@@ -575,13 +635,14 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
           missing={showMissing && !photos[VOLTAGE_PHOTO_POINT]?.length}
           files={photos[VOLTAGE_PHOTO_POINT] ?? []}
           onChange={setPhotosFor(VOLTAGE_PHOTO_POINT)}
+          statusOf={(f) => fileStatus[fileKey(f)]}
         />
       </section>
 
       <section className={`${CARD} space-y-4`}>
         <h2 className="text-lg font-semibold">More files</h2>
-        <FilePick label="Full walkthrough video" hint="Roof, structure, panels. Keep it under 2 minutes" accept="video/*" file={walkthrough} onFile={setWalkthrough} video />
-        <FilePick label="Inverter screen photo" hint="Showing generation" accept="image/*" file={inverterPhoto} onFile={setInverterPhoto} />
+        <FilePick label="Full walkthrough video" hint="Roof, structure, panels. Keep it under 2 minutes" accept="video/*" file={walkthrough} onFile={pickWalkthrough} status={walkthrough ? fileStatus[fileKey(walkthrough)] : undefined} video />
+        <FilePick label="Inverter screen photo" hint="Showing generation" accept="image/*" file={inverterPhoto} onFile={pickInverterPhoto} status={inverterPhoto ? fileStatus[fileKey(inverterPhoto)] : undefined} />
       </section>
 
       <section className={`${CARD} space-y-4`}>
@@ -635,6 +696,7 @@ function PhotoSlot({
   onChange,
   required,
   missing,
+  statusOf,
 }: {
   id: string;
   title: string;
@@ -642,6 +704,7 @@ function PhotoSlot({
   onChange: (f: File[]) => void;
   required?: boolean;
   missing?: boolean;
+  statusOf?: (f: File) => FileStatus | undefined;
 }) {
   const [urls, setUrls] = useState<string[]>([]);
   useEffect(() => {
@@ -663,6 +726,7 @@ function PhotoSlot({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={urls[i]} alt="" className="h-full w-full object-cover" />
               )}
+              <StatusBadge status={statusOf?.(f)} />
               <button
                 type="button"
                 aria-label="Remove photo"
@@ -693,6 +757,16 @@ function PhotoSlot({
   );
 }
 
+/** Small corner badge on a thumbnail: spinner while it uploads, tick when it is safe. */
+function StatusBadge({ status }: { status?: FileStatus }) {
+  if (!status || status === "local") return null;
+  return (
+    <span className="absolute bottom-1 left-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white">
+      {status === "up" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : status === "done" ? <CheckCircle2 className="h-4 w-4 text-emerald-300" /> : <X className="h-4 w-4 text-red-300" />}
+    </span>
+  );
+}
+
 function TextField({ label, value, onChange, inputMode }: { label: string; value: string; onChange: (v: string) => void; inputMode?: "decimal" }) {
   return (
     <label className="block">
@@ -702,7 +776,7 @@ function TextField({ label, value, onChange, inputMode }: { label: string; value
   );
 }
 
-function UnitCheckRow({ id, missing, label, answer, onChange, files, onFiles }: { id: string; missing: boolean; label: string; answer: Answer; onChange: (a: Answer) => void; files: File[]; onFiles: (f: File[]) => void }) {
+function UnitCheckRow({ id, missing, label, answer, onChange, files, onFiles, statusOf }: { id: string; missing: boolean; label: string; answer: Answer; onChange: (a: Answer) => void; files: File[]; onFiles: (f: File[]) => void; statusOf: (f: File) => FileStatus | undefined }) {
   return (
     <div id={id} className={`scroll-mt-24 rounded-xl border p-3 ${answer.result === "ISSUE" ? "border-red-300 bg-red-50/40" : "border-slate-200"} ${missing ? "border-red-500 ring-2 ring-red-200" : ""}`}>
       <p className="text-[15px] font-medium leading-snug">{label}</p>
@@ -725,7 +799,7 @@ function UnitCheckRow({ id, missing, label, answer, onChange, files, onFiles }: 
         aria-label={`Remark for ${label}`}
         className={`${INPUT} mt-2 h-11 text-[15px]`}
       />
-      {answer.result === "ISSUE" && <PhotoSlot id={`photo-${id}`} title="Photo of the issue" files={files} onChange={onFiles} />}
+      {answer.result === "ISSUE" && <PhotoSlot id={`photo-${id}`} title="Photo of the issue" files={files} onChange={onFiles} statusOf={statusOf} />}
     </div>
   );
 }
@@ -770,6 +844,7 @@ function FilePick({
   file,
   onFile,
   video,
+  status,
 }: {
   label: string;
   hint: string;
@@ -777,6 +852,7 @@ function FilePick({
   file: File | null;
   onFile: (f: File | null) => void;
   video?: boolean;
+  status?: FileStatus;
 }) {
   const Icon = video ? Film : Camera;
   return (
@@ -787,6 +863,7 @@ function FilePick({
         <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2">
           <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
           <span className="min-w-0 flex-1 truncate text-sm">{file.name}</span>
+          <span className="shrink-0 text-xs font-medium text-slate-600">{status === "up" ? "Uploading" : status === "error" ? "Will retry" : ""}</span>
           <button type="button" aria-label={`Remove ${label}`} onClick={() => onFile(null)} className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-white">
             <X className="h-5 w-5" />
           </button>
