@@ -1490,6 +1490,9 @@ model Inspection {
   inverterModel  String
   scheduledDate  DateTime
   installerName  String? // 3rd-party installer, if any
+  panelBrand     String?
+  panelWattageW  Int? // rated watts per panel
+  panelCount     Int?
 
   // ---- Field submission (labour team) ----
   // checklist: [{ id, label, result: "OK" | "ISSUE" | "NA", remark }]
@@ -1502,6 +1505,11 @@ model Inspection {
   notes         String?
   // media: [{ kind: "walkthrough" | "inverter" | "dbBox" | "defect", url, caption, isVideo }]
   media         Json?
+  // inverters / batteries: one entry per installed unit (there can be several).
+  // inverters: [{ label, model, serial, outputKw, checks: [{ id, result, remark }] }]
+  // batteries: [{ label, model, capacityKwh, voltageV, socPercent, tempC, checks: [...] }]; [] = no battery installed
+  inverters     Json?
+  batteries     Json?
   completedAt   DateTime?
 
   createdAt DateTime @default(now())

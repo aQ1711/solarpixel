@@ -6,9 +6,10 @@ import { ArrowLeft, Download, ExternalLink, Loader2, Star } from "lucide-react";
 import { useAdminAuth } from "@/components/admin/AdminAuthContext";
 import { internalFetch, type ApiJson } from "@/lib/internal/access";
 import {
-  CHECKLIST_ITEMS,
   MEDIA_KIND_LABEL,
   OVERALL_STATUS_LABEL,
+  BATTERY_CHECKS,
+  INVERTER_CHECKS,
   PRIORITY_LABEL,
   PRIORITY_RANK,
   READING_FIELDS,
@@ -16,12 +17,21 @@ import {
   type DefectPriority,
   type InspectionDTO,
 } from "@/lib/inspections/checklist";
+import { AC_VOLTAGE_MAX, AC_VOLTAGE_MIN, EARTH_GOOD_MAX_OHM, EARTH_MARGINAL_MAX_OHM, scoreInspection, type EarthStatus } from "@/lib/inspections/scoring";
 
 const STATUS_STYLE = {
   SAFE: "bg-emerald-100 text-emerald-800 border-emerald-300",
   MINOR: "bg-amber-100 text-amber-900 border-amber-300",
   CRITICAL: "bg-red-100 text-red-800 border-red-300",
 } as const;
+
+const EARTH_STYLE: Record<EarthStatus, string> = {
+  GOOD: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  MARGINAL: "bg-amber-100 text-amber-900 border-amber-300",
+  POOR: "bg-red-100 text-red-800 border-red-300",
+  UNKNOWN: "bg-stone-100 text-stone-700 border-stone-300",
+};
+const EARTH_LABEL: Record<EarthStatus, string> = { GOOD: "Good", MARGINAL: "Marginal", POOR: "Poor", UNKNOWN: "Not measured" };
 
 const PRIORITY_STYLE: Record<DefectPriority, string> = {
   HIGH: "bg-red-600 text-white",
@@ -71,12 +81,12 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
     );
 
   const checklist = data.checklist;
-  const defects = checklist
-    .filter((c) => c.result === "ISSUE")
-    .map((c) => ({ ...c, priority: CHECKLIST_ITEMS.find((i) => i.id === c.id)?.priority ?? "MEDIUM" }))
-    .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
+  const score = scoreInspection(data);
+  const defects = score.items.filter((c) => c.result === "ISSUE").sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
+  const inverters = data.inverters ?? [];
+  const batteries = data.batteries ?? [];
   const counts = { OK: 0, ISSUE: 0, NA: 0 };
-  checklist.forEach((c) => (counts[c.result] += 1));
+  score.items.forEach((c) => (counts[c.result] += 1));
   const media = data.media ?? [];
   const photos = media.filter((m) => !m.isVideo);
   const videos = media.filter((m) => m.isVideo);
@@ -115,6 +125,9 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
             <Fact label="Site address" value={data.siteAddress} />
           </div>
           <Fact label="Installer" value={data.installerName || "Not listed"} />
+          {(data.panelBrand || data.panelWattageW || data.panelCount) && (
+            <Fact label="Panels" value={[data.panelCount ? `${data.panelCount} x` : "", data.panelBrand ?? "", data.panelWattageW ? `${data.panelWattageW} W` : ""].filter(Boolean).join(" ")} />
+          )}
           {data.inspectorName && <Fact label="Inspected by" value={data.inspectorName} />}
         </section>
 
@@ -135,6 +148,48 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
           </p>
         </section>
 
+        {score.overall !== null && (
+          <section className="mt-5 rounded-xl border border-stone-200 p-4 print:break-inside-avoid">
+            <div className="flex flex-wrap items-center gap-4">
+              <div className={`flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-full text-white ${score.tone === "green" ? "bg-emerald-600" : score.tone === "amber" ? "bg-amber-500" : "bg-red-600"}`}>
+                <span className="text-2xl font-bold leading-none tabular-nums">{score.overall}</span>
+                <span className="text-[10px] uppercase tracking-wide">out of 100</span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-lg font-semibold">System score: {score.grade}</p>
+                {score.capped && <p className="text-xs text-red-700">Capped because at least one high-priority item failed.</p>}
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-stone-600">Earthing</span>
+                  <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${EARTH_STYLE[score.earthing.status]}`}>
+                    {EARTH_LABEL[score.earthing.status]}
+                    {score.earthing.ohms !== null ? `, ${score.earthing.ohms} Ohm` : ""}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <ul className="mt-4 space-y-2">
+              {score.categories
+                .filter((c) => c.score !== null)
+                .map((c) => (
+                  <li key={c.id}>
+                    <div className="flex justify-between text-sm">
+                      <span>{c.label}</span>
+                      <span className="tabular-nums text-stone-600">
+                        {c.score}/100{c.issues ? `, ${c.issues} issue${c.issues === 1 ? "" : "s"}` : ""}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-stone-200">
+                      <div className={`h-full rounded-full ${(c.score as number) >= 70 ? "bg-emerald-600" : (c.score as number) >= 50 ? "bg-amber-500" : "bg-red-600"}`} style={{ width: `${c.score}%` }} />
+                    </div>
+                  </li>
+                ))}
+            </ul>
+            <p className="mt-3 text-xs text-stone-500">
+              Each checked item scores 100 (OK) or 0 (Issue Found); N/A items are not counted. Earth resistance of {EARTH_GOOD_MAX_OHM} Ohm or less is good, up to {EARTH_MARGINAL_MAX_OHM} Ohm is marginal, and above that fails. AC voltage should be {AC_VOLTAGE_MIN} to {AC_VOLTAGE_MAX} V.
+            </p>
+          </section>
+        )}
+
         {data.notes && (
           <section className="mt-5 print:break-inside-avoid">
             <h2 className="text-base font-semibold">Inspector summary</h2>
@@ -149,12 +204,15 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
           ) : (
             <ol className="mt-2 space-y-2">
               {defects.map((d, i) => (
-                <li key={d.id} className="rounded-lg border-2 border-red-300 bg-red-50 p-3 print:break-inside-avoid">
+                <li key={d.key} className="rounded-lg border-2 border-red-300 bg-red-50 p-3 print:break-inside-avoid">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-bold text-red-800">{i + 1}.</span>
                     <span className={`rounded px-2 py-0.5 text-xs font-semibold ${PRIORITY_STYLE[d.priority]}`}>{PRIORITY_LABEL[d.priority]}</span>
                   </div>
-                  <p className="mt-1 text-sm font-medium">{d.label}</p>
+                  <p className="mt-1 text-sm font-medium">
+                    {d.group !== "Site" && <span className="text-stone-600">{d.group}: </span>}
+                    {d.label}
+                  </p>
                   {d.remark && <p className="mt-0.5 text-sm text-stone-700">{d.remark}</p>}
                 </li>
               ))}
@@ -204,6 +262,48 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
           </table>
         </section>
 
+        {inverters.length > 0 && (
+          <section className="mt-6">
+            <h2 className="text-base font-semibold">Inverters ({inverters.length})</h2>
+            <div className="mt-2 space-y-3">
+              {inverters.map((u, i) => (
+                <div key={i} className="rounded-lg border border-stone-200 p-3 text-sm print:break-inside-avoid">
+                  <p className="font-semibold">
+                    {u.label}
+                    {u.model ? `: ${u.model}` : ""}
+                  </p>
+                  <p className="text-xs text-stone-500">
+                    {u.serial ? `Serial ${u.serial}` : "Serial not recorded"} · {u.outputKw ? `${u.outputKw} kW output at inspection` : "Output not recorded"}
+                  </p>
+                  <UnitChecks checks={u.checks} defs={INVERTER_CHECKS} />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="mt-6">
+          <h2 className="text-base font-semibold">Batteries{batteries.length ? ` (${batteries.length})` : ""}</h2>
+          {batteries.length === 0 ? (
+            <p className="mt-1 text-sm text-stone-600">No battery installed at this site.</p>
+          ) : (
+            <div className="mt-2 space-y-3">
+              {batteries.map((u, i) => (
+                <div key={i} className="rounded-lg border border-stone-200 p-3 text-sm print:break-inside-avoid">
+                  <p className="font-semibold">
+                    {u.label}
+                    {u.model ? `: ${u.model}` : ""}
+                  </p>
+                  <p className="text-xs text-stone-500">
+                    {[u.capacityKwh && `${u.capacityKwh} kWh`, u.voltageV && `${u.voltageV} V`, u.socPercent && `${u.socPercent}% charge`, u.tempC && `${u.tempC} C`].filter(Boolean).join(" · ") || "No readings recorded"}
+                  </p>
+                  <UnitChecks checks={u.checks} defs={BATTERY_CHECKS} />
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {(photos.length > 0 || videos.length > 0) && (
           <section className="mt-6">
             <h2 className="text-base font-semibold">Photo evidence</h2>
@@ -240,6 +340,26 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
         </footer>
       </article>
     </div>
+  );
+}
+
+function UnitChecks({ checks, defs }: { checks: { id: string; result: "OK" | "ISSUE" | "NA"; remark: string }[]; defs: readonly { id: string; label: string }[] }) {
+  return (
+    <table className="mt-2 w-full border-collapse text-sm">
+      <tbody>
+        {checks.map((c) => (
+          <tr key={c.id} className="border-t border-stone-200 align-top">
+            <td className="py-1.5 pr-2">
+              {defs.find((d) => d.id === c.id)?.label ?? c.id}
+              {c.remark ? <span className="block text-xs text-stone-600">{c.remark}</span> : null}
+            </td>
+            <td className="w-24 py-1.5 text-right">
+              <span className={`inline-block rounded px-2 py-0.5 text-xs font-semibold ${c.result === "OK" ? "bg-emerald-100 text-emerald-800" : c.result === "ISSUE" ? "bg-red-600 text-white" : "bg-stone-200 text-stone-700"}`}>{RESULT_LABEL[c.result]}</span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

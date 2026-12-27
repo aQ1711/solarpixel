@@ -13,16 +13,53 @@ export const CHECKLIST_ITEMS = [
   { id: "wiring", priority: "HIGH", label: "All wires inside PVC/GI pipes (no hanging loose wires)" },
   { id: "connectors", priority: "HIGH", label: "MC4 DC/AC connectors tight, not melted or wet" },
   { id: "labels", priority: "LOW", label: "Cables properly labelled (+/- / Strings)" },
-  { id: "inverterMount", priority: "MEDIUM", label: "Inverter mounted straight, shaded, with airflow gap" },
-  { id: "inverterScreen", priority: "HIGH", label: "Inverter screen shows NO red light or error code" },
   { id: "dbBox", priority: "HIGH", label: "AC/DC breakers, SPD, and switches fitted properly in DB box" },
   { id: "earthing", priority: "HIGH", label: "Earthing wire connected to frame, inverter, and earth pit" },
-  { id: "battery", priority: "HIGH", label: "Battery terminals tight with no corrosion (if hybrid/battery)" },
 ] as const;
 
 export type DefectPriority = "HIGH" | "MEDIUM" | "LOW";
 export const PRIORITY_LABEL: Record<DefectPriority, string> = { HIGH: "High priority", MEDIUM: "Medium priority", LOW: "Low priority" };
 export const PRIORITY_RANK: Record<DefectPriority, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
+
+/**
+ * Per-unit checks. A site can have several inverters and several batteries,
+ * so these are answered once for EACH unit (they replaced the single
+ * inverter/battery lines of the original 12-item list).
+ */
+export const INVERTER_CHECKS = [
+  { id: "mount", priority: "MEDIUM", label: "Mounted straight, shaded, with airflow gap" },
+  { id: "screen", priority: "HIGH", label: "Screen shows NO red light or error code" },
+] as const;
+
+export const BATTERY_CHECKS = [
+  { id: "terminals", priority: "HIGH", label: "Terminals tight with no corrosion" },
+  { id: "operation", priority: "HIGH", label: "Charges and discharges normally (operation test)" },
+  { id: "condition", priority: "MEDIUM", label: "No swelling, leaks, unusual heat, and room to ventilate" },
+] as const;
+
+export interface UnitCheck {
+  id: string;
+  result: CheckResult;
+  remark: string;
+}
+
+export interface InverterUnit {
+  label: string;
+  model: string;
+  serial: string;
+  outputKw: string;
+  checks: UnitCheck[];
+}
+
+export interface BatteryUnit {
+  label: string;
+  model: string;
+  capacityKwh: string;
+  voltageV: string;
+  socPercent: string;
+  tempC: string;
+  checks: UnitCheck[];
+}
 
 export type ChecklistId = (typeof CHECKLIST_ITEMS)[number]["id"];
 
@@ -79,6 +116,9 @@ export interface InspectionDTO {
   inverterModel: string;
   scheduledDate: string;
   installerName: string | null;
+  panelBrand: string | null;
+  panelWattageW: number | null;
+  panelCount: number | null;
   checklist: ChecklistEntry[] | null;
   readings: Partial<Readings> | null;
   rating: number | null;
@@ -86,6 +126,8 @@ export interface InspectionDTO {
   inspectorName: string | null;
   notes: string | null;
   media: InspectionMedia[] | null;
+  inverters: InverterUnit[] | null;
+  batteries: BatteryUnit[] | null;
   completedAt: string | null;
   createdAt: string;
 }
@@ -93,5 +135,5 @@ export interface InspectionDTO {
 /** What the field team sees when they open a link: the planned visit only. */
 export type PublicInspectionDTO = Pick<
   InspectionDTO,
-  "ticketCode" | "status" | "customerName" | "siteAddress" | "systemSizeKw" | "inverterModel" | "scheduledDate" | "installerName"
+  "ticketCode" | "status" | "customerName" | "siteAddress" | "systemSizeKw" | "inverterModel" | "scheduledDate" | "installerName" | "panelBrand" | "panelWattageW" | "panelCount"
 >;

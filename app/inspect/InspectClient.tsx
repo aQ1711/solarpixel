@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { upload } from "@vercel/blob/client";
 import { Camera, CheckCircle2, Film, Loader2, Plus, Star, X } from "lucide-react";
 import {
+  BATTERY_CHECKS,
+  INVERTER_CHECKS,
   CHECKLIST_ITEMS,
   OVERALL_STATUS_LABEL,
   READING_FIELDS,
@@ -21,6 +23,24 @@ const BTN_PRIMARY =
   "flex h-14 w-full items-center justify-center gap-2 rounded-xl bg-[#E07A47] px-4 text-base font-semibold text-white transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60";
 
 type Answer = { result: CheckResult | null; remark: string };
+type UnitAnswers = Record<string, Answer>;
+interface InverterState {
+  key: number;
+  model: string;
+  serial: string;
+  outputKw: string;
+  checks: UnitAnswers;
+}
+interface BatteryState {
+  key: number;
+  model: string;
+  capacityKwh: string;
+  voltageV: string;
+  socPercent: string;
+  tempC: string;
+  checks: UnitAnswers;
+}
+const blankChecks = (defs: readonly { id: string }[]): UnitAnswers => Object.fromEntries(defs.map((d) => [d.id, { result: null, remark: "" }]));
 interface DefectFile {
   key: number;
   file: File;
@@ -131,6 +151,12 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   const [readings, setReadings] = useState<Record<ReadingKey, string>>(
     () => Object.fromEntries(READING_FIELDS.map((f) => [f.key, ""])) as Record<ReadingKey, string>,
   );
+  const unitKey = useRef(1);
+  const [inverters, setInverters] = useState<InverterState[]>(() => [
+    { key: 0, model: visit.inverterModel, serial: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) },
+  ]);
+  const [batteryMode, setBatteryMode] = useState<"none" | "yes" | null>(null);
+  const [batteries, setBatteries] = useState<BatteryState[]>([]);
   const [rating, setRating] = useState(0);
   const [overall, setOverall] = useState<OverallStatus | null>(null);
   const [inspector, setInspector] = useState("");
@@ -147,6 +173,14 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   const unanswered = CHECKLIST_ITEMS.filter((i) => !answers[i.id].result).length;
   const issueCount = CHECKLIST_ITEMS.filter((i) => answers[i.id].result === "ISSUE").length;
 
+  const unitUnanswered =
+    inverters.reduce((n, u) => n + INVERTER_CHECKS.filter((c) => !u.checks[c.id].result).length, 0) +
+    (batteryMode === "yes" ? batteries.reduce((n, u) => n + BATTERY_CHECKS.filter((c) => !u.checks[c.id].result).length, 0) : 0);
+
+  function addBattery() {
+    setBatteries((l) => [...l, { key: (unitKey.current += 1), model: "", capacityKwh: "", voltageV: "", socPercent: "", tempC: "", checks: blankChecks(BATTERY_CHECKS) }]);
+  }
+
   function setResult(id: string, result: CheckResult) {
     setAnswers((a) => ({ ...a, [id]: { ...a[id], result } }));
   }
@@ -154,6 +188,9 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   async function submit() {
     setError(null);
     if (unanswered > 0) return setError(`Answer every checklist item. ${unanswered} left.`);
+    if (unitUnanswered > 0) return setError(`Answer every inverter and battery check. ${unitUnanswered} left.`);
+    if (batteryMode === null) return setError("Say whether a battery is installed.");
+    if (batteryMode === "yes" && batteries.length === 0) return setError("Add the battery, or choose No battery.");
     if (!rating) return setError("Give an overall star rating.");
     if (!overall) return setError("Choose the overall status.");
     if (inspector.trim().length < 2) return setError("Enter your name.");
@@ -198,6 +235,25 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
         "payload",
         JSON.stringify({
           checklist: CHECKLIST_ITEMS.map((i) => ({ id: i.id, result: answers[i.id].result, remark: answers[i.id].remark })),
+          inverters: inverters.map((u, i) => ({
+            label: `Inverter ${i + 1}`,
+            model: u.model,
+            serial: u.serial,
+            outputKw: u.outputKw,
+            checks: INVERTER_CHECKS.map((c) => ({ id: c.id, result: u.checks[c.id].result, remark: u.checks[c.id].remark })),
+          })),
+          batteries:
+            batteryMode === "yes"
+              ? batteries.map((u, i) => ({
+                  label: `Battery ${i + 1}`,
+                  model: u.model,
+                  capacityKwh: u.capacityKwh,
+                  voltageV: u.voltageV,
+                  socPercent: u.socPercent,
+                  tempC: u.tempC,
+                  checks: BATTERY_CHECKS.map((c) => ({ id: c.id, result: u.checks[c.id].result, remark: u.checks[c.id].remark })),
+                }))
+              : [],
           readings,
           rating,
           overallStatus: overall,
@@ -242,6 +298,13 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
           <Info label="Scheduled" value={date} />
           <Info label="Inverter" value={visit.inverterModel} />
           <Info label="Installer" value={visit.installerName || "Not listed"} />
+          {(visit.panelBrand || visit.panelWattageW || visit.panelCount) && (
+            <Info
+              label="Panels"
+              value={[visit.panelCount ? `${visit.panelCount} x` : "", visit.panelBrand ?? "", visit.panelWattageW ? `${visit.panelWattageW} W` : ""].filter(Boolean).join(" ")}
+              wide
+            />
+          )}
         </dl>
       </section>
 
@@ -282,6 +345,101 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
             </div>
           );
         })}
+      </section>
+
+      <section className="space-y-3">
+        <div className="flex items-baseline justify-between px-1">
+          <h2 className="text-lg font-semibold">Inverters</h2>
+          <span className="text-sm text-slate-500">{inverters.length} on site</span>
+        </div>
+        {inverters.map((u, idx) => (
+          <div key={u.key} className={`${CARD} space-y-3`}>
+            <div className="flex items-center justify-between">
+              <p className="font-semibold">Inverter {idx + 1}</p>
+              {inverters.length > 1 && (
+                <button type="button" onClick={() => setInverters((l) => l.filter((x) => x.key !== u.key))} className="h-10 rounded-lg px-3 text-sm font-medium text-red-700 hover:bg-red-50">
+                  Remove
+                </button>
+              )}
+            </div>
+            <TextField label="Model" value={u.model} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, model: v } : x)))} />
+            <div className="grid grid-cols-2 gap-3">
+              <TextField label="Serial number" value={u.serial} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, serial: v } : x)))} />
+              <TextField label="Output now (kW)" inputMode="decimal" value={u.outputKw} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, outputKw: v } : x)))} />
+            </div>
+            {INVERTER_CHECKS.map((c) => (
+              <UnitCheckRow
+                key={c.id}
+                label={c.label}
+                answer={u.checks[c.id]}
+                onChange={(a) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, checks: { ...x.checks, [c.id]: a } } : x)))}
+              />
+            ))}
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => setInverters((l) => [...l, { key: (unitKey.current += 1), model: "", serial: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) }])}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 text-[15px] font-medium text-slate-700 active:bg-slate-50"
+        >
+          <Plus className="h-5 w-5" /> Add another inverter
+        </button>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="px-1 text-lg font-semibold">Batteries</h2>
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Is a battery installed">
+          {([
+            ["none", "No battery"],
+            ["yes", "Battery installed"],
+          ] as const).map(([mode, text]) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={batteryMode === mode}
+              onClick={() => {
+                setBatteryMode(mode);
+                if (mode === "yes" && batteries.length === 0) addBattery();
+              }}
+              className={`h-12 rounded-xl border-2 text-[15px] font-semibold ${batteryMode === mode ? "border-[#E07A47] bg-[#E07A47] text-white" : "border-slate-300 bg-white text-slate-700"}`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+        {batteryMode === "yes" && (
+          <>
+            {batteries.map((u, idx) => {
+              const patch = (p: Partial<BatteryState>) => setBatteries((l) => l.map((x) => (x.key === u.key ? { ...x, ...p } : x)));
+              return (
+                <div key={u.key} className={`${CARD} space-y-3`}>
+                  <div className="flex items-center justify-between">
+                    <p className="font-semibold">Battery {idx + 1}</p>
+                    {batteries.length > 1 && (
+                      <button type="button" onClick={() => setBatteries((l) => l.filter((x) => x.key !== u.key))} className="h-10 rounded-lg px-3 text-sm font-medium text-red-700 hover:bg-red-50">
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <TextField label="Model" value={u.model} onChange={(v) => patch({ model: v })} />
+                  <div className="grid grid-cols-2 gap-3">
+                    <TextField label="Capacity (kWh)" inputMode="decimal" value={u.capacityKwh} onChange={(v) => patch({ capacityKwh: v })} />
+                    <TextField label="Voltage (V)" inputMode="decimal" value={u.voltageV} onChange={(v) => patch({ voltageV: v })} />
+                    <TextField label="Charge level (%)" inputMode="decimal" value={u.socPercent} onChange={(v) => patch({ socPercent: v })} />
+                    <TextField label="Temperature (C)" inputMode="decimal" value={u.tempC} onChange={(v) => patch({ tempC: v })} />
+                  </div>
+                  {BATTERY_CHECKS.map((c) => (
+                    <UnitCheckRow key={c.id} label={c.label} answer={u.checks[c.id]} onChange={(a) => patch({ checks: { ...u.checks, [c.id]: a } })} />
+                  ))}
+                </div>
+              );
+            })}
+            <button type="button" onClick={addBattery} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 text-[15px] font-medium text-slate-700 active:bg-slate-50">
+              <Plus className="h-5 w-5" /> Add another battery
+            </button>
+          </>
+        )}
       </section>
 
       <section className={`${CARD} space-y-3`}>
@@ -430,6 +588,42 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
       </button>
       {busy && <p className="text-center text-sm text-slate-600">Keep this page open until the upload finishes.</p>}
     </>
+  );
+}
+
+function TextField({ label, value, onChange, inputMode }: { label: string; value: string; onChange: (v: string) => void; inputMode?: "decimal" }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-sm font-medium text-slate-700">{label}</span>
+      <input value={value} onChange={(e) => onChange(e.target.value)} inputMode={inputMode} maxLength={60} className={`${INPUT} h-11 ${inputMode ? "tabular-nums" : ""}`} />
+    </label>
+  );
+}
+
+function UnitCheckRow({ label, answer, onChange }: { label: string; answer: Answer; onChange: (a: Answer) => void }) {
+  return (
+    <div className={`rounded-xl border p-3 ${answer.result === "ISSUE" ? "border-red-300 bg-red-50/40" : "border-slate-200"}`}>
+      <p className="text-[15px] font-medium leading-snug">{label}</p>
+      <div className="mt-2 grid grid-cols-3 gap-2" role="group" aria-label={label}>
+        <ResultButton active={answer.result === "OK"} tone="ok" onClick={() => onChange({ ...answer, result: "OK" })}>
+          OK
+        </ResultButton>
+        <ResultButton active={answer.result === "ISSUE"} tone="issue" onClick={() => onChange({ ...answer, result: "ISSUE" })}>
+          Issue Found
+        </ResultButton>
+        <ResultButton active={answer.result === "NA"} tone="na" onClick={() => onChange({ ...answer, result: "NA" })}>
+          N/A
+        </ResultButton>
+      </div>
+      <input
+        value={answer.remark}
+        onChange={(e) => onChange({ ...answer, remark: e.target.value })}
+        placeholder="Remark (optional)"
+        maxLength={300}
+        aria-label={`Remark for ${label}`}
+        className={`${INPUT} mt-2 h-11 text-[15px]`}
+      />
+    </div>
   );
 }
 

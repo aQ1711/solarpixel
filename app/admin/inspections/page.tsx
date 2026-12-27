@@ -6,12 +6,13 @@ import { Check, ClipboardCopy, FileText, Loader2, Plus, RefreshCw } from "lucide
 import { useAdminAuth } from "@/components/admin/AdminAuthContext";
 import { internalFetch, type ApiJson } from "@/lib/internal/access";
 import { OVERALL_STATUS_LABEL, type InspectionDTO } from "@/lib/inspections/checklist";
+import { scoreInspection } from "@/lib/inspections/scoring";
 
 const CARD = "rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5";
 const FIELD =
   "w-full rounded-lg border border-stone-200 bg-white px-2.5 py-2.5 text-sm text-stone-900 outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-200";
 
-const EMPTY = { customerName: "", siteAddress: "", systemSizeKw: "", inverterModel: "", scheduledDate: "", installerName: "" };
+const EMPTY = { customerName: "", siteAddress: "", systemSizeKw: "", inverterModel: "", scheduledDate: "", installerName: "", panelBrand: "", panelWattageW: "", panelCount: "" };
 
 function fieldLink(code: string) {
   return `${window.location.origin}/inspect?code=${code}`;
@@ -123,6 +124,17 @@ export default function AdminInspectionsPage() {
               <input id="i-installer" className={FIELD} value={form.installerName} onChange={set("installerName")} />
             </Labeled>
           </div>
+          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
+            <Labeled label="Panel brand (optional)" id="i-pb">
+              <input id="i-pb" className={FIELD} value={form.panelBrand} onChange={set("panelBrand")} />
+            </Labeled>
+            <Labeled label="Panel rating (W each)" id="i-pw">
+              <input id="i-pw" className={FIELD} inputMode="numeric" value={form.panelWattageW} onChange={set("panelWattageW")} />
+            </Labeled>
+            <Labeled label="Number of panels" id="i-pc">
+              <input id="i-pc" className={FIELD} inputMode="numeric" value={form.panelCount} onChange={set("panelCount")} />
+            </Labeled>
+          </div>
           {formError && (
             <p role="alert" className="text-sm font-medium text-red-700 sm:col-span-2">
               {formError}
@@ -162,6 +174,7 @@ export default function AdminInspectionsPage() {
                       {i.status === "COMPLETED" ? "Completed" : "Planned"}
                     </span>
                     {i.overallStatus && <span className="text-xs text-stone-600">{OVERALL_STATUS_LABEL[i.overallStatus]}</span>}
+                    {i.status === "COMPLETED" && <ScoreChip i={i} />}
                   </div>
                   <p className="mt-1 font-medium text-stone-900">{i.customerName}</p>
                   <p className="text-sm text-stone-600">
@@ -190,6 +203,13 @@ export default function AdminInspectionsPage() {
       )}
     </div>
   );
+}
+
+function ScoreChip({ i }: { i: InspectionDTO }) {
+  const sc = scoreInspection(i);
+  if (sc.overall === null) return null;
+  const tone = sc.tone === "green" ? "bg-emerald-600" : sc.tone === "amber" ? "bg-amber-500" : "bg-red-600";
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold text-white ${tone}`}>Score {sc.overall}/100 · {sc.grade}</span>;
 }
 
 function Labeled({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {

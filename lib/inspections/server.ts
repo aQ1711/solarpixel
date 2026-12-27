@@ -7,6 +7,10 @@ import { saveInspectionMedia, UploadValidationError } from "@/lib/storage/local"
 import {
   CHECKLIST_ITEMS,
   READING_FIELDS,
+  BATTERY_CHECKS,
+  INVERTER_CHECKS,
+  type BatteryUnit,
+  type InverterUnit,
   type ChecklistEntry,
   type InspectionDTO,
   type InspectionMedia,
@@ -47,6 +51,9 @@ export const createInspectionSchema = z.object({
   inverterModel: z.string().trim().min(2, "Enter the inverter model").max(120),
   scheduledDate: z.string().min(1, "Choose the scheduled date").refine((v) => !Number.isNaN(Date.parse(v)), "Choose a valid date"),
   installerName: z.string().trim().max(120).optional().or(z.literal("")),
+  panelBrand: z.string().trim().max(80).optional().or(z.literal("")),
+  panelWattageW: z.coerce.number().int().positive().max(2000).optional().or(z.literal("").transform(() => undefined)),
+  panelCount: z.coerce.number().int().positive().max(5000).optional().or(z.literal("").transform(() => undefined)),
 });
 
 type Row = Prisma.InspectionGetPayload<object>;
@@ -62,6 +69,9 @@ function toDTO(r: Row): InspectionDTO {
     inverterModel: r.inverterModel,
     scheduledDate: r.scheduledDate.toISOString(),
     installerName: r.installerName,
+    panelBrand: r.panelBrand,
+    panelWattageW: r.panelWattageW,
+    panelCount: r.panelCount,
     checklist: (r.checklist as unknown as ChecklistEntry[] | null) ?? null,
     readings: (r.readings as unknown as Partial<Readings> | null) ?? null,
     rating: r.rating,
@@ -69,6 +79,8 @@ function toDTO(r: Row): InspectionDTO {
     inspectorName: r.inspectorName,
     notes: r.notes,
     media: (r.media as unknown as InspectionMedia[] | null) ?? null,
+    inverters: (r.inverters as unknown as InverterUnit[] | null) ?? null,
+    batteries: (r.batteries as unknown as BatteryUnit[] | null) ?? null,
     completedAt: r.completedAt?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
   };
@@ -89,6 +101,9 @@ export async function createInspection(input: z.infer<typeof createInspectionSch
           inverterModel: input.inverterModel,
           scheduledDate: new Date(input.scheduledDate),
           installerName: input.installerName || null,
+          panelBrand: input.panelBrand || null,
+          panelWattageW: input.panelWattageW ?? null,
+          panelCount: input.panelCount ?? null,
         },
       });
       return toDTO(row);
@@ -123,12 +138,30 @@ export async function getPublicInspection(rawCode: string): Promise<PublicInspec
     inverterModel: row.inverterModel,
     scheduledDate: row.scheduledDate.toISOString(),
     installerName: row.installerName,
+    panelBrand: row.panelBrand,
+    panelWattageW: row.panelWattageW,
+    panelCount: row.panelCount,
   };
 }
 
 const READING_KEYS = READING_FIELDS.map((f) => f.key) as [string, ...string[]];
 
+const unitCheckSchema = z.object({
+  id: z.string(),
+  result: z.enum(["OK", "ISSUE", "NA"]),
+  remark: z.string().trim().max(300).default(""),
+});
+const short = z.string().trim().max(60).default("");
+
 const submitPayloadSchema = z.object({
+  inverters: z
+    .array(z.object({ label: short, model: short, serial: short, outputKw: short, checks: z.array(unitCheckSchema) }))
+    .min(1, "Add at least one inverter")
+    .max(12, "Too many inverters"),
+  // Empty list = the team confirmed there is no battery.
+  batteries: z
+    .array(z.object({ label: short, model: short, capacityKwh: short, voltageV: short, socPercent: short, tempC: short, checks: z.array(unitCheckSchema) }))
+    .max(24, "Too many batteries"),
   checklist: z
     .array(
       z.object({
@@ -187,6 +220,19 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
   // Keep the report in the checklist's own order whatever order the phone sent.
   checklist.sort((a, b) => CHECKLIST_ITEMS.findIndex((i) => i.id === a.id) - CHECKLIST_ITEMS.findIndex((i) => i.id === b.id));
 
+  // Every unit must answer every one of its checks, exactly once.
+  const fixUnit = <T extends { checks: { id: string; result: "OK" | "ISSUE" | "NA"; remark: string }[] }>(
+    u: T,
+    defs: readonly { id: string }[],
+    name: string,
+  ): T => {
+    const ids = u.checks.map((c) => c.id).sort().join();
+    if (ids !== defs.map((d) => d.id).sort().join()) throw new InspectionError(`Answer every check for ${name}.`);
+    return { ...u, checks: defs.map((d) => u.checks.find((c) => c.id === d.id)!) };
+  };
+  const inverters = payload.inverters.map((u, i) => ({ ...fixUnit(u, INVERTER_CHECKS, `inverter ${i + 1}`), label: u.label || `Inverter ${i + 1}` }));
+  const batteries = payload.batteries.map((u, i) => ({ ...fixUnit(u, BATTERY_CHECKS, `battery ${i + 1}`), label: u.label || `Battery ${i + 1}` }));
+
   const media: InspectionMedia[] = [];
   for (const m of payload.media) {
     if (m.url) {
@@ -222,6 +268,8 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
       inspectorName: payload.inspectorName,
       notes: payload.notes || null,
       media: media as unknown as Prisma.InputJsonValue,
+      inverters: inverters as unknown as Prisma.InputJsonValue,
+      batteries: batteries as unknown as Prisma.InputJsonValue,
       completedAt: new Date(),
     },
   });
