@@ -73,7 +73,14 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
   return (
     <>
       <div className="relative overflow-hidden rounded-3xl border border-stone-200 bg-white text-stone-900 shadow-xl shadow-stone-200/50 print:overflow-visible print:rounded-none print:border-0 print:shadow-none">
-        <div aria-hidden className="pointer-events-none absolute left-1/2 top-1/3 -z-10 h-[380px] w-[380px] -translate-x-1/2 -translate-y-1/2 opacity-[0.04]">
+        {/* Centered logo watermark. Sits above the card's white background
+            and below the content (the hero and body are positioned and come
+            later in the DOM, so they paint over it). In print it is fixed, so
+            it repeats in the middle of every page of the saved PDF. */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute left-1/2 top-1/2 z-0 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 opacity-[0.07] print:fixed print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
+        >
           <BrandMark className="h-full w-full" gradientId="inspectionReportWatermark" />
         </div>
 
@@ -123,7 +130,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
           </div>
         </div>
 
-        <div className="p-6 sm:p-8">
+        <div className="relative p-6 sm:p-8">
           <div className="grid grid-cols-2 gap-4">
             <Tile label="System Size" value={`${data.systemSizeKw} kW`} />
             <Tile label="Panels" value={panels} />
