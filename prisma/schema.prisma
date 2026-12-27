@@ -1459,3 +1459,55 @@ model BundleDeal {
   @@map("bundle_deals")
   @@schema("vendor_private")
 }
+
+// ============================================================================
+// Field Inspections (2026-12-27)
+// ----------------------------------------------------------------------------
+// A planned visit ("ticket") the Super Admin creates, a labour team fills in
+// on their phone through /inspect?code=<ticketCode>, and a customer-ready
+// report the Super Admin prints. Standalone on purpose: the customer details
+// are typed in (optionally copied from a quote or site project) so a visit
+// can be booked for a system a third party installed.
+// ============================================================================
+
+enum InspectionStatus {
+  PLANNED // created, waiting for the field team
+  COMPLETED // field form submitted
+
+  @@schema("public")
+}
+
+model Inspection {
+  id         String @id @default(cuid())
+  ticketCode String @unique // e.g. INS-7K2M9QXR4T, the secret behind the field link
+
+  status InspectionStatus @default(PLANNED)
+
+  // ---- Planned visit details (Super Admin) ----
+  customerName   String
+  siteAddress    String
+  systemSizeKw   Decimal  @db.Decimal(8, 2)
+  inverterModel  String
+  scheduledDate  DateTime
+  installerName  String? // 3rd-party installer, if any
+
+  // ---- Field submission (labour team) ----
+  // checklist: [{ id, label, result: "OK" | "ISSUE" | "NA", remark }]
+  checklist     Json?
+  // readings: { stringDcVoltage, acVoltageLN, acVoltageLE, acVoltageNE, currentGenerationKw, earthResistanceOhm } (strings, as typed)
+  readings      Json?
+  rating        Int? // 1 to 5
+  overallStatus String? // SAFE | MINOR | CRITICAL
+  inspectorName String?
+  notes         String?
+  // media: [{ kind: "walkthrough" | "inverter" | "dbBox" | "defect", url, caption, isVideo }]
+  media         Json?
+  completedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, scheduledDate])
+  @@map("inspections")
+  @@schema("public")
+}
