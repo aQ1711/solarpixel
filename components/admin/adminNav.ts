@@ -1,4 +1,4 @@
-import { Users, ClipboardCheck, FilePlus2, DollarSign, TrendingUp, UserCog, HardHat, type LucideIcon } from "lucide-react";
+import { Users, ClipboardCheck, FilePlus2, DollarSign, TrendingUp, UserCog, HardHat, ClipboardList, type LucideIcon } from "lucide-react";
 
 /**
  * Single source of truth for "who can see which /admin/* page," shared
@@ -57,6 +57,13 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     href: "/admin/projects",
     label: "Site Projects",
     icon: HardHat,
+    allowed: (v) => v.kind === "SUPER_ADMIN",
+  },
+  {
+    // Field inspection tickets and customer reports: Super Admin only.
+    href: "/admin/inspections",
+    label: "Inspections",
+    icon: ClipboardList,
     allowed: (v) => v.kind === "SUPER_ADMIN",
   },
   {

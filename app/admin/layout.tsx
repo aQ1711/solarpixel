@@ -118,7 +118,7 @@ function AdminShell({ onUnauthorized, children }: { onUnauthorized: (reason?: st
         <div className="min-w-0 flex-1">
           {/* Phone top bar: the sidebar is a drawer below lg, so this is
               the way to reach it and also tells you which page you're on. */}
-          <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-stone-200 bg-white/95 px-4 py-2.5 backdrop-blur lg:hidden">
+          <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-stone-200 bg-white/95 px-4 py-2.5 backdrop-blur lg:hidden print:hidden">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
