@@ -1480,6 +1480,9 @@ enum InspectionStatus {
 model Inspection {
   id         String @id @default(cuid())
   ticketCode String @unique // e.g. INS-7K2M9QXR4T, the secret behind the field link
+  // Separate secret for the public customer report link (/report/<token>), so
+  // sharing the report never exposes the field form's code, and vice versa.
+  reportToken String @unique
 
   status InspectionStatus @default(PLANNED)
 

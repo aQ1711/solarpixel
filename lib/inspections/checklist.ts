@@ -109,6 +109,7 @@ export interface InspectionMedia {
 export interface InspectionDTO {
   id: string;
   ticketCode: string;
+  reportToken: string;
   status: "PLANNED" | "COMPLETED";
   customerName: string;
   siteAddress: string;

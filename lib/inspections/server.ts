@@ -1,5 +1,5 @@
 import "server-only";
-import { randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db/client";
@@ -39,6 +39,10 @@ export function generateTicketCode(): string {
   return `INS-${out}`;
 }
 
+export function generateReportToken(): string {
+  return randomBytes(18).toString("base64url"); // 24 URL-safe characters, 144 bits
+}
+
 /** People paste codes in lower case or with spaces; accept those. */
 export function normalizeTicketCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, "");
@@ -62,6 +66,7 @@ function toDTO(r: Row): InspectionDTO {
   return {
     id: r.id,
     ticketCode: r.ticketCode,
+    reportToken: r.reportToken,
     status: r.status,
     customerName: r.customerName,
     siteAddress: r.siteAddress,
@@ -95,6 +100,7 @@ export async function createInspection(input: z.infer<typeof createInspectionSch
       const row = await db.inspection.create({
         data: {
           ticketCode: generateTicketCode(),
+          reportToken: generateReportToken(),
           customerName: input.customerName,
           siteAddress: input.siteAddress,
           systemSizeKw: input.systemSizeKw,
@@ -124,6 +130,13 @@ export async function getInspection(id: string): Promise<InspectionDTO> {
   const row = await (await getDb()).inspection.findUnique({ where: { id } });
   if (!row) throw new InspectionError("Inspection not found.", 404);
   return toDTO(row);
+}
+
+/** Public customer report: only a Completed inspection, found by its share token. */
+export async function getInspectionByReportToken(token: string): Promise<InspectionDTO | null> {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const row = await (await getDb()).inspection.findUnique({ where: { reportToken: token } });
+  return row && row.status === "COMPLETED" ? toDTO(row) : null;
 }
 
 export async function getPublicInspection(rawCode: string): Promise<PublicInspectionDTO> {

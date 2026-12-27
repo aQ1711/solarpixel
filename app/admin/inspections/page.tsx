@@ -70,15 +70,16 @@ export default function AdminInspectionsPage() {
     }
   }
 
-  async function copyLink(code: string) {
-    const link = fieldLink(code);
+  async function copyLink(code: string, customerToken?: string) {
+    const link = customerToken ? `${window.location.origin}/report/${customerToken}` : fieldLink(code);
     try {
       await navigator.clipboard.writeText(link);
     } catch {
       window.prompt("Copy this field link", link);
     }
-    setCopied(code);
-    setTimeout(() => setCopied((c) => (c === code ? null : c)), 2000);
+    const mark = customerToken ? `r:${code}` : code;
+    setCopied(mark);
+    setTimeout(() => setCopied((c) => (c === mark ? null : c)), 2000);
   }
 
   const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -190,6 +191,12 @@ export default function AdminInspectionsPage() {
                     {copied === i.ticketCode ? <Check className="h-4 w-4 text-emerald-600" /> : <ClipboardCopy className="h-4 w-4" />}
                     {copied === i.ticketCode ? "Copied" : "Copy Field Link"}
                   </button>
+                  {i.status === "COMPLETED" && (
+                    <button type="button" onClick={() => void copyLink(i.ticketCode, i.reportToken)} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50">
+                      {copied === `r:${i.ticketCode}` ? <Check className="h-4 w-4 text-emerald-600" /> : <ClipboardCopy className="h-4 w-4" />}
+                      {copied === `r:${i.ticketCode}` ? "Copied" : "Copy customer link"}
+                    </button>
+                  )}
                   {i.status === "COMPLETED" && (
                     <Link href={`/admin/inspections/${i.id}`} className="flex h-10 items-center gap-1.5 rounded-lg bg-violet-700 px-3 text-sm font-medium text-white hover:bg-violet-800">
                       <FileText className="h-4 w-4" /> View / Download PDF Report
