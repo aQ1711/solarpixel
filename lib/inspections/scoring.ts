@@ -21,6 +21,7 @@ import {
   type CheckResult,
   type DefectPriority,
   type InspectionDTO,
+  type OverallStatus,
 } from "@/lib/inspections/checklist";
 
 export const CATEGORY_WEIGHTS = {
@@ -48,6 +49,15 @@ export const AC_VOLTAGE_MIN = 207;
 export const AC_VOLTAGE_MAX = 253;
 
 export const CRITICAL_CAP = 59;
+
+// Star rating from the overall score (the inspector does not pick it).
+export const STAR_MIN_SCORES = [
+  { stars: 5, min: 90 },
+  { stars: 4, min: 75 },
+  { stars: 3, min: 60 },
+  { stars: 2, min: 40 },
+  { stars: 1, min: 0 },
+] as const;
 export const GRADES = [
   { min: 85, label: "Excellent", tone: "green" },
   { min: 70, label: "Good", tone: "green" },
@@ -85,12 +95,26 @@ export interface InspectionScore {
   items: ScoredItem[];
   earthing: { status: EarthStatus; ohms: number | null };
   acVoltageOk: boolean | null;
+  /** 1 to 5, worked out from the score. Null when nothing could be scored. */
+  stars: number | null;
+  /**
+   * Worked out from the results, never chosen by the inspector:
+   *  CRITICAL: a high-priority item failed, earth resistance is above the
+   *            marginal limit, or the score is below 50.
+   *  SAFE:     no issues at all, earth is good (or not measured), AC voltage in range.
+   *  MINOR:    everything in between.
+   */
+  status: OverallStatus | null;
 }
 
 function num(v: string | undefined | null): number | null {
   if (v === undefined || v === null || v.trim() === "") return null;
   const n = Number(v.replace(/,/g, ""));
   return Number.isFinite(n) ? n : null;
+}
+
+function status_isMarginal(s: EarthStatus): boolean {
+  return s === "MARGINAL" || s === "POOR";
 }
 
 export function earthStatus(ohms: number | null): EarthStatus {
@@ -197,16 +221,27 @@ export function scoreInspection(d: Pick<InspectionDTO, "checklist" | "inverters"
   const connection = items.find((i) => i.key === "site:earthing");
   const fromCheck: EarthStatus = !connection || connection.result === "NA" ? "UNKNOWN" : connection.result === "OK" ? "GOOD" : "POOR";
   const fromReading = earthStatus(ohms);
-  const status = rank[fromCheck] >= rank[fromReading] ? fromCheck : fromReading;
+  const earthingStatus = rank[fromCheck] >= rank[fromReading] ? fromCheck : fromReading;
+
+  const anyIssue = items.some((i) => i.result === "ISSUE") || acVoltageOk === false;
+  let resultStatus: OverallStatus | null = null;
+  if (overall !== null) {
+    if (highFail || overall < 50) resultStatus = "CRITICAL";
+    else if (anyIssue || status_isMarginal(earthStatus(ohms))) resultStatus = "MINOR";
+    else resultStatus = "SAFE";
+  }
+  const stars = overall === null ? null : STAR_MIN_SCORES.find((s) => overall! >= s.min)!.stars;
 
   return {
     overall,
+    stars,
+    status: resultStatus,
     grade: grade?.label ?? "Not scored",
     tone: grade?.tone ?? "none",
     capped,
     categories,
     items,
-    earthing: { status, ohms },
+    earthing: { status: earthingStatus, ohms },
     acVoltageOk,
   };
 }

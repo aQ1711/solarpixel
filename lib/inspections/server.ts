@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db/client";
 import { saveInspectionMedia, UploadValidationError } from "@/lib/storage/local";
+import { scoreInspection } from "@/lib/inspections/scoring";
 import {
   CHECKLIST_ITEMS,
   READING_FIELDS,
@@ -63,6 +64,18 @@ export const createInspectionSchema = z.object({
 type Row = Prisma.InspectionGetPayload<object>;
 
 function toDTO(r: Row): InspectionDTO {
+  const dto = baseDTO(r);
+  // Rating and overall status are always derived from the results, so a change
+  // to the scoring rules is reflected in every report, old and new.
+  if (dto.status === "COMPLETED" && dto.checklist) {
+    const sc = scoreInspection(dto);
+    dto.rating = sc.stars;
+    dto.overallStatus = sc.status;
+  }
+  return dto;
+}
+
+function baseDTO(r: Row): InspectionDTO {
   return {
     id: r.id,
     ticketCode: r.ticketCode,
@@ -185,8 +198,6 @@ const submitPayloadSchema = z.object({
     )
     .length(CHECKLIST_ITEMS.length, "Answer every checklist item"),
   readings: z.partialRecord(z.enum(READING_KEYS), z.string().trim().max(40)).default({}),
-  rating: z.coerce.number().int().min(1, "Give an overall star rating").max(5),
-  overallStatus: z.enum(["SAFE", "MINOR", "CRITICAL"], { message: "Choose the overall status" }),
   inspectorName: z.string().trim().min(2, "Enter your name").max(80),
   notes: z.string().trim().max(2000).default(""),
   // Each entry points at a file part named by `field` in the same form.
@@ -270,14 +281,20 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
   }
 
   // Conditional update so two phones submitting the same ticket can't both win.
+  const computed = scoreInspection({
+    checklist,
+    inverters,
+    batteries,
+    readings: payload.readings as Partial<Readings>,
+  });
   const res = await db.inspection.updateMany({
     where: { id: existing.id, status: "PLANNED" },
     data: {
       status: "COMPLETED",
       checklist: checklist as unknown as Prisma.InputJsonValue,
       readings: payload.readings as unknown as Prisma.InputJsonValue,
-      rating: payload.rating,
-      overallStatus: payload.overallStatus,
+      rating: computed.stars,
+      overallStatus: computed.status,
       inspectorName: payload.inspectorName,
       notes: payload.notes || null,
       media: media as unknown as Prisma.InputJsonValue,

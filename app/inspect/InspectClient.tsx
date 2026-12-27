@@ -3,15 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { upload } from "@vercel/blob/client";
-import { Camera, CheckCircle2, Film, Loader2, Plus, Star, X } from "lucide-react";
+import { Camera, CheckCircle2, Film, Loader2, Plus, X } from "lucide-react";
 import {
   BATTERY_CHECKS,
   INVERTER_CHECKS,
   CHECKLIST_ITEMS,
-  OVERALL_STATUS_LABEL,
   READING_FIELDS,
   type CheckResult,
-  type OverallStatus,
   type PublicInspectionDTO,
   type ReadingKey,
 } from "@/lib/inspections/checklist";
@@ -131,6 +129,41 @@ export default function InspectClient() {
   );
 }
 
+function postForm(url: string, form: FormData, onProgress: (pct: number) => void): Promise<{ ok: boolean; status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+    xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text: xhr.responseText });
+    xhr.onerror = () => reject(new Error("network"));
+    xhr.send(form);
+  });
+}
+
+/** Resizes a photo to at most 1600 px on its long side as a JPEG. Returns the
+ *  original if it is not an image, is already small, or the browser cannot decode it. */
+async function shrinkImage(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && file.size < 600 * 1024) {
+      bmp.close();
+      return file;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d")?.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.jpg`, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
 function Done({ title, visit }: { title: string; visit: PublicInspectionDTO }) {
   return (
     <div className={`${CARD} space-y-2 text-center`}>
@@ -156,8 +189,6 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   ]);
   const [batteryMode, setBatteryMode] = useState<"none" | "yes" | null>(null);
   const [batteries, setBatteries] = useState<BatteryState[]>([]);
-  const [rating, setRating] = useState(0);
-  const [overall, setOverall] = useState<OverallStatus | null>(null);
   const [inspector, setInspector] = useState("");
   const [notes, setNotes] = useState("");
   const [walkthrough, setWalkthrough] = useState<File | null>(null);
@@ -167,6 +198,8 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   const defectKey = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  const [phase, setPhase] = useState("");
+  const [showMissing, setShowMissing] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   const unanswered = CHECKLIST_ITEMS.filter((i) => !answers[i.id].result).length;
@@ -184,15 +217,37 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
     setAnswers((a) => ({ ...a, [id]: { ...a[id], result } }));
   }
 
+  /** Show the message and take the person straight to the field that needs attention. */
+  function goTo(id: string, message: string) {
+    setError(message);
+    setShowMissing(true);
+    requestAnimationFrame(() => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      // Short hops glide, long jumps (from the Submit button at the bottom) are instant.
+      const far = Math.abs(el.getBoundingClientRect().top - window.innerHeight / 2) > 1200;
+      el.scrollIntoView({ behavior: far ? "auto" : "smooth", block: "center" });
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.focus({ preventScroll: true });
+    });
+  }
+
   async function submit() {
     setError(null);
-    if (unanswered > 0) return setError(`Answer every checklist item. ${unanswered} left.`);
-    if (unitUnanswered > 0) return setError(`Answer every inverter and battery check. ${unitUnanswered} left.`);
-    if (batteryMode === null) return setError("Say whether a battery is installed.");
-    if (batteryMode === "yes" && batteries.length === 0) return setError("Add the battery, or choose No battery.");
-    if (!rating) return setError("Give an overall star rating.");
-    if (!overall) return setError("Choose the overall status.");
-    if (inspector.trim().length < 2) return setError("Enter your name.");
+    const firstSite = CHECKLIST_ITEMS.find((i) => !answers[i.id].result);
+    if (firstSite) return goTo(`chk-${firstSite.id}`, `Answer every checklist item. ${unanswered} left.`);
+    for (const u of inverters) {
+      const c = INVERTER_CHECKS.find((x) => !u.checks[x.id].result);
+      if (c) return goTo(`inv-${u.key}-${c.id}`, `Answer every inverter check. ${unitUnanswered} left.`);
+    }
+    if (batteryMode === null) return goTo("battery-choice", "Say whether a battery is installed.");
+    if (batteryMode === "yes") {
+      if (batteries.length === 0) return goTo("battery-choice", "Add the battery, or choose No battery.");
+      for (const u of batteries) {
+        const c = BATTERY_CHECKS.find((x) => !u.checks[x.id].result);
+        if (c) return goTo(`bat-${u.key}-${c.id}`, `Answer every battery check. ${unitUnanswered} left.`);
+      }
+    }
+    if (inspector.trim().length < 2) return goTo("inspector", "Enter your name.");
 
     const files: { kind: string; file: File; caption: string }[] = [];
     if (walkthrough) files.push({ kind: "walkthrough", file: walkthrough, caption: "Full roof, structure and panel walkthrough" });
@@ -201,30 +256,60 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
     defects.forEach((d) => files.push({ kind: "defect", file: d.file, caption: d.caption }));
 
     setProgress(0);
+    setPhase("Preparing files");
     try {
+      // Shrink photos on the phone first. Full-size camera photos are 5 to 10 MB
+      // each and are what makes the upload slow.
+      const prepared = await Promise.all(files.map(async (f) => ({ ...f, file: await shrinkImage(f.file) })));
+
       // Is cloud storage set up here? On a laptop without it we fall back to a plain upload.
       const cfg = (await fetch(`/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`).then((r) => r.json())) as { enabled?: boolean };
       const form = new FormData();
       const media: Record<string, unknown>[] = [];
+      const totalBytes = prepared.reduce((n, f) => n + f.file.size, 0);
+
+      // Without cloud storage the files would go through the server, which
+      // rejects anything over about 4 MB. Say so now instead of failing after a long wait.
+      if (!cfg.enabled && totalBytes > 4 * 1024 * 1024 && window.location.hostname !== "localhost") {
+        setProgress(null);
+        setPhase("");
+        return setError("File upload is not ready yet. Please tell the office. You can submit without the video for now.");
+      }
+      setPhase("Uploading");
 
       if (cfg.enabled) {
-        // Straight to storage, one file at a time, so a big video does not
-        // hit the server's request size limit.
-        const total = files.reduce((n, f) => n + f.file.size, 0) || 1;
-        let done = 0;
-        for (const f of files) {
-          const safe = f.file.name.replace(/[^a-zA-Z0-9._-]/g, "_") || "file";
-          const blob = await upload(`inspections/${visit.ticketCode}/${safe}`, f.file, {
-            access: "public",
-            handleUploadUrl: `/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`,
-            multipart: f.file.size > 8 * 1024 * 1024,
-            onUploadProgress: (e) => setProgress(Math.round(((done + (e.percentage / 100) * f.file.size) / total) * 100)),
-          });
-          done += f.file.size;
-          media.push({ kind: f.kind, url: blob.url, isVideo: f.file.type.startsWith("video/"), caption: f.caption });
-        }
+        // Straight to storage so a big video never hits the server's request
+        // size limit. Photos are shrunk first and files go up three at a time.
+        const total = prepared.reduce((n, f) => n + f.file.size, 0) || 1;
+        const loaded = prepared.map(() => 0);
+        const report = () => setProgress(Math.min(99, Math.round((loaded.reduce((a, b) => a + b, 0) / total) * 100)));
+        const results: (Record<string, unknown> | null)[] = prepared.map(() => null);
+        let next = 0;
+        const worker = async () => {
+          while (next < prepared.length) {
+            const i = next++;
+            const f = prepared[i];
+            const safe = f.file.name.replace(/[^a-zA-Z0-9._-]/g, "_") || "file";
+            const blob = await upload(`inspections/${visit.ticketCode}/${safe}`, f.file, {
+              access: "public",
+              handleUploadUrl: `/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`,
+              multipart: f.file.size > 8 * 1024 * 1024,
+              onUploadProgress: (e) => {
+                loaded[i] = (e.percentage / 100) * f.file.size;
+                report();
+              },
+            });
+            loaded[i] = f.file.size;
+            report();
+            results[i] = { kind: f.kind, url: blob.url, isVideo: f.file.type.startsWith("video/"), caption: f.caption };
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(3, prepared.length) }, worker));
+        results.forEach((r) => r && media.push(r));
+        setProgress(100);
+        setPhase("Saving");
       } else {
-        files.forEach((f, i) => {
+        prepared.forEach((f, i) => {
           form.append(`f_${i}`, f.file);
           media.push({ kind: f.kind, field: `f_${i}`, caption: f.caption });
         });
@@ -254,29 +339,33 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                 }))
               : [],
           readings,
-          rating,
-          overallStatus: overall,
           inspectorName: inspector,
           notes,
           media,
         }),
       );
-      const res = await fetch(`/api/inspect/${encodeURIComponent(visit.ticketCode)}`, { method: "POST", body: form });
+      // XHR so the plain (no cloud storage) path shows a real percentage too.
+      const res = await postForm(`/api/inspect/${encodeURIComponent(visit.ticketCode)}`, form, (pct) => {
+        if (!cfg.enabled) setProgress(pct);
+      });
       if (!res.ok) {
         let msg = "Could not submit. Please try again.";
         try {
-          msg = ((await res.json()) as { error?: string }).error ?? msg;
+          msg = (JSON.parse(res.text) as { error?: string }).error ?? msg;
         } catch {
           if (res.status === 413) msg = "The files are too large to send. Try a shorter video.";
         }
         setProgress(null);
+        setPhase("");
         return setError(msg);
       }
       setProgress(null);
+      setPhase("");
       setSubmitted(true);
       window.scrollTo({ top: 0 });
     } catch {
       setProgress(null);
+      setPhase("");
       setError("Upload failed. Check your connection and submit again.");
     }
   }
@@ -315,7 +404,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
         {CHECKLIST_ITEMS.map((item, idx) => {
           const a = answers[item.id];
           return (
-            <div key={item.id} className={`${CARD} ${a.result === "ISSUE" ? "border-red-300 bg-red-50/40" : ""}`}>
+            <div key={item.id} id={`chk-${item.id}`} className={`${CARD} scroll-mt-24 ${a.result === "ISSUE" ? "border-red-300 bg-red-50/40" : ""} ${showMissing && !a.result ? "border-red-500 ring-2 ring-red-200" : ""}`}>
               <p className="text-[15px] font-medium leading-snug">
                 {idx + 1}. {item.label}
               </p>
@@ -366,6 +455,8 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
             {INVERTER_CHECKS.map((c) => (
               <UnitCheckRow
                 key={c.id}
+                id={`inv-${u.key}-${c.id}`}
+                missing={showMissing && !u.checks[c.id].result}
                 label={c.label}
                 answer={u.checks[c.id]}
                 onChange={(a) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, checks: { ...x.checks, [c.id]: a } } : x)))}
@@ -384,7 +475,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
 
       <section className="space-y-3">
         <h2 className="px-1 text-lg font-semibold">Batteries</h2>
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Is a battery installed">
+        <div id="battery-choice" className={`grid scroll-mt-24 grid-cols-2 gap-2 rounded-2xl ${showMissing && batteryMode === null ? "ring-2 ring-red-300 ring-offset-2" : ""}`} role="radiogroup" aria-label="Is a battery installed">
           {([
             ["none", "No battery"],
             ["yes", "Battery installed"],
@@ -426,7 +517,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                     <TextField label="Temperature (C)" inputMode="decimal" value={u.tempC} onChange={(v) => patch({ tempC: v })} />
                   </div>
                   {BATTERY_CHECKS.map((c) => (
-                    <UnitCheckRow key={c.id} label={c.label} answer={u.checks[c.id]} onChange={(a) => patch({ checks: { ...u.checks, [c.id]: a } })} />
+                    <UnitCheckRow key={c.id} id={`bat-${u.key}-${c.id}`} missing={showMissing && !u.checks[c.id].result} label={c.label} answer={u.checks[c.id]} onChange={(a) => patch({ checks: { ...u.checks, [c.id]: a } })} />
                   ))}
                 </div>
               );
@@ -459,7 +550,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
 
       <section className={`${CARD} space-y-4`}>
         <h2 className="text-lg font-semibold">Photos and videos</h2>
-        <FilePick label="Full walkthrough video" hint="Roof, structure, panels" accept="video/*" file={walkthrough} onFile={setWalkthrough} video />
+        <FilePick label="Full walkthrough video" hint="Roof, structure, panels. Keep it under 2 minutes" accept="video/*" file={walkthrough} onFile={setWalkthrough} video />
         <FilePick label="Inverter screen photo" hint="Showing generation" accept="image/*" file={inverterPhoto} onFile={setInverterPhoto} />
         <FilePick label="Open DB box photo" hint="Breakers and wiring" accept="image/*" file={dbPhoto} onFile={setDbPhoto} />
 
@@ -505,47 +596,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
       </section>
 
       <section className={`${CARD} space-y-4`}>
-        <h2 className="text-lg font-semibold">Overall result</h2>
-        <div>
-          <p className="mb-2 text-sm font-medium text-slate-700">Rating</p>
-          <div className="flex gap-1" role="radiogroup" aria-label="Overall rating">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                key={n}
-                type="button"
-                role="radio"
-                aria-checked={rating === n}
-                aria-label={`${n} star${n > 1 ? "s" : ""}`}
-                onClick={() => setRating(n)}
-                className="flex h-12 w-12 items-center justify-center rounded-xl"
-              >
-                <Star className={`h-9 w-9 ${n <= rating ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <p className="mb-2 text-sm font-medium text-slate-700">Overall status</p>
-          <div className="grid gap-2" role="radiogroup" aria-label="Overall status">
-            {(Object.keys(OVERALL_STATUS_LABEL) as OverallStatus[]).map((s) => {
-              const on = overall === s;
-              const tone =
-                s === "SAFE" ? "border-emerald-600 bg-emerald-600 text-white" : s === "MINOR" ? "border-amber-500 bg-amber-500 text-white" : "border-red-600 bg-red-600 text-white";
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => setOverall(s)}
-                  className={`h-12 rounded-xl border-2 text-base font-semibold transition ${on ? tone : "border-slate-300 bg-white text-slate-700"}`}
-                >
-                  {OVERALL_STATUS_LABEL[s]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <h2 className="text-lg font-semibold">Summary</h2>
         <div>
           <label htmlFor="notes" className="mb-1 block text-sm font-medium text-slate-700">
             Inspector notes and summary
@@ -576,7 +627,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
       <button type="button" onClick={() => void submit()} disabled={busy} className={BTN_PRIMARY}>
         {busy ? (
           <>
-            <Loader2 className="h-5 w-5 animate-spin" /> Uploading {progress}%
+            <Loader2 className="h-5 w-5 animate-spin" /> {phase || "Uploading"} {phase === "Uploading" || phase === "" ? `${progress}%` : ""}
           </>
         ) : (
           "Submit inspection"
@@ -596,9 +647,9 @@ function TextField({ label, value, onChange, inputMode }: { label: string; value
   );
 }
 
-function UnitCheckRow({ label, answer, onChange }: { label: string; answer: Answer; onChange: (a: Answer) => void }) {
+function UnitCheckRow({ id, missing, label, answer, onChange }: { id: string; missing: boolean; label: string; answer: Answer; onChange: (a: Answer) => void }) {
   return (
-    <div className={`rounded-xl border p-3 ${answer.result === "ISSUE" ? "border-red-300 bg-red-50/40" : "border-slate-200"}`}>
+    <div id={id} className={`scroll-mt-24 rounded-xl border p-3 ${answer.result === "ISSUE" ? "border-red-300 bg-red-50/40" : "border-slate-200"} ${missing ? "border-red-500 ring-2 ring-red-200" : ""}`}>
       <p className="text-[15px] font-medium leading-snug">{label}</p>
       <div className="mt-2 grid grid-cols-3 gap-2" role="group" aria-label={label}>
         <ResultButton active={answer.result === "OK"} tone="ok" onClick={() => onChange({ ...answer, result: "OK" })}>
