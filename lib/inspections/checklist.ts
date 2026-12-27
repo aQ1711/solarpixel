@@ -33,6 +33,34 @@ export const PHOTO_PROMPT: Record<string, string> = {
 
 export const VOLTAGE_PHOTO_POINT = "reading:voltage";
 
+/** One or two words per check, for the compact tick lists on the report. */
+export const SHORT_LABEL: Record<string, string> = {
+  panels: "Panels",
+  frame: "Frame",
+  orientation: "Orientation",
+  waterproofing: "Waterproofing",
+  wiring: "Wiring",
+  connectors: "Connectors",
+  labels: "Labelling",
+  dbBox: "DB box",
+  earthing: "Earthing",
+  lightningArrestor: "Lightning arrestor",
+  mount: "Mounting",
+  screen: "Screen",
+  terminals: "Terminals",
+  operation: "Operation",
+  condition: "Condition",
+};
+
+export const READING_SHORT: Record<string, string> = {
+  stringDcVoltage: "DC volts",
+  acVoltageLN: "AC line to neutral",
+  acVoltageLE: "AC line to earth",
+  acVoltageNE: "AC neutral to earth",
+  currentGenerationKw: "Generation",
+  earthResistanceOhm: "Earth resistance",
+};
+
 /** Evidence groups shown on the report, in this order. A photo's `point` says where it belongs. */
 export const EVIDENCE_GROUPS = [
   { point: "site:earthing", label: "Earthing" },
