@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { upload } from "@vercel/blob/client";
 import { Camera, CheckCircle2, Film, Loader2, Plus, Star, X } from "lucide-react";
 import {
   CHECKLIST_ITEMS,
@@ -150,70 +151,79 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
     setAnswers((a) => ({ ...a, [id]: { ...a[id], result } }));
   }
 
-  function submit() {
+  async function submit() {
     setError(null);
     if (unanswered > 0) return setError(`Answer every checklist item. ${unanswered} left.`);
     if (!rating) return setError("Give an overall star rating.");
     if (!overall) return setError("Choose the overall status.");
     if (inspector.trim().length < 2) return setError("Enter your name.");
 
-    const form = new FormData();
-    const media: { kind: string; field: string; caption: string }[] = [];
-    if (walkthrough) {
-      form.append("f_walk", walkthrough);
-      media.push({ kind: "walkthrough", field: "f_walk", caption: "Full roof, structure and panel walkthrough" });
-    }
-    if (inverterPhoto) {
-      form.append("f_inv", inverterPhoto);
-      media.push({ kind: "inverter", field: "f_inv", caption: "Inverter screen showing generation" });
-    }
-    if (dbPhoto) {
-      form.append("f_db", dbPhoto);
-      media.push({ kind: "dbBox", field: "f_db", caption: "Open DB box: breakers and wiring" });
-    }
-    defects.forEach((d) => {
-      form.append(`f_def_${d.key}`, d.file);
-      media.push({ kind: "defect", field: `f_def_${d.key}`, caption: d.caption });
-    });
-    form.append(
-      "payload",
-      JSON.stringify({
-        checklist: CHECKLIST_ITEMS.map((i) => ({ id: i.id, result: answers[i.id].result, remark: answers[i.id].remark })),
-        readings,
-        rating,
-        overallStatus: overall,
-        inspectorName: inspector,
-        notes,
-        media,
-      }),
-    );
+    const files: { kind: string; file: File; caption: string }[] = [];
+    if (walkthrough) files.push({ kind: "walkthrough", file: walkthrough, caption: "Full roof, structure and panel walkthrough" });
+    if (inverterPhoto) files.push({ kind: "inverter", file: inverterPhoto, caption: "Inverter screen showing generation" });
+    if (dbPhoto) files.push({ kind: "dbBox", file: dbPhoto, caption: "Open DB box: breakers and wiring" });
+    defects.forEach((d) => files.push({ kind: "defect", file: d.file, caption: d.caption }));
 
-    // XHR rather than fetch: a walkthrough video is large and the person on the
-    // roof needs to see that it is actually uploading.
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/api/inspect/${encodeURIComponent(visit.ticketCode)}`);
-    xhr.upload.onprogress = (e) => e.lengthComputable && setProgress(Math.round((e.loaded / e.total) * 100));
-    xhr.onload = () => {
+    setProgress(0);
+    try {
+      // Is cloud storage set up here? On a laptop without it we fall back to a plain upload.
+      const cfg = (await fetch(`/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`).then((r) => r.json())) as { enabled?: boolean };
+      const form = new FormData();
+      const media: Record<string, unknown>[] = [];
+
+      if (cfg.enabled) {
+        // Straight to storage, one file at a time, so a big video does not
+        // hit the server's request size limit.
+        const total = files.reduce((n, f) => n + f.file.size, 0) || 1;
+        let done = 0;
+        for (const f of files) {
+          const safe = f.file.name.replace(/[^a-zA-Z0-9._-]/g, "_") || "file";
+          const blob = await upload(`inspections/${visit.ticketCode}/${safe}`, f.file, {
+            access: "public",
+            handleUploadUrl: `/api/inspect/${encodeURIComponent(visit.ticketCode)}/upload`,
+            multipart: f.file.size > 8 * 1024 * 1024,
+            onUploadProgress: (e) => setProgress(Math.round(((done + (e.percentage / 100) * f.file.size) / total) * 100)),
+          });
+          done += f.file.size;
+          media.push({ kind: f.kind, url: blob.url, isVideo: f.file.type.startsWith("video/"), caption: f.caption });
+        }
+      } else {
+        files.forEach((f, i) => {
+          form.append(`f_${i}`, f.file);
+          media.push({ kind: f.kind, field: `f_${i}`, caption: f.caption });
+        });
+      }
+
+      form.append(
+        "payload",
+        JSON.stringify({
+          checklist: CHECKLIST_ITEMS.map((i) => ({ id: i.id, result: answers[i.id].result, remark: answers[i.id].remark })),
+          readings,
+          rating,
+          overallStatus: overall,
+          inspectorName: inspector,
+          notes,
+          media,
+        }),
+      );
+      const res = await fetch(`/api/inspect/${encodeURIComponent(visit.ticketCode)}`, { method: "POST", body: form });
+      if (!res.ok) {
+        let msg = "Could not submit. Please try again.";
+        try {
+          msg = ((await res.json()) as { error?: string }).error ?? msg;
+        } catch {
+          if (res.status === 413) msg = "The files are too large to send. Try a shorter video.";
+        }
+        setProgress(null);
+        return setError(msg);
+      }
       setProgress(null);
-      if (xhr.status >= 200 && xhr.status < 300) {
-        setSubmitted(true);
-        window.scrollTo({ top: 0 });
-        return;
-      }
-      let msg = "Could not submit. Please try again.";
-      try {
-        msg = (JSON.parse(xhr.responseText) as { error?: string }).error ?? msg;
-      } catch {
-        if (xhr.status === 413) msg = "The files are too large to send. Try a shorter video.";
-      }
-      setError(msg);
-    };
-    xhr.onerror = () => {
+      setSubmitted(true);
+      window.scrollTo({ top: 0 });
+    } catch {
       setProgress(null);
       setError("Upload failed. Check your connection and press Submit again. Your answers are still here.");
-    };
-    setProgress(0);
-    xhr.send(form);
+    }
   }
 
   if (submitted) return <Done title="Inspection submitted. Thank you." visit={visit} />;
@@ -409,7 +419,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
           {error}
         </p>
       )}
-      <button type="button" onClick={submit} disabled={busy} className={BTN_PRIMARY}>
+      <button type="button" onClick={() => void submit()} disabled={busy} className={BTN_PRIMARY}>
         {busy ? (
           <>
             <Loader2 className="h-5 w-5 animate-spin" /> Uploading {progress}%

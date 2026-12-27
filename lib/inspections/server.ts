@@ -148,7 +148,10 @@ const submitPayloadSchema = z.object({
     .array(
       z.object({
         kind: z.enum(["walkthrough", "inverter", "dbBox", "defect"]),
-        field: z.string(),
+        // Either a file part in this same form (local dev) or a Blob URL the phone already uploaded.
+        field: z.string().optional(),
+        url: z.string().url().optional(),
+        isVideo: z.boolean().optional(),
         caption: z.string().trim().max(160).default(""),
       }),
     )
@@ -186,6 +189,16 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
 
   const media: InspectionMedia[] = [];
   for (const m of payload.media) {
+    if (m.url) {
+      // Only accept files this ticket's own upload token could have produced.
+      const u = new URL(m.url);
+      if (u.protocol !== "https:" || !u.hostname.endsWith(".public.blob.vercel-storage.com") || !u.pathname.startsWith(`/inspections/${code}/`)) {
+        throw new InspectionError("One of the uploaded files was not accepted. Please upload it again.");
+      }
+      media.push({ kind: m.kind as MediaKind, url: m.url, caption: m.caption, isVideo: Boolean(m.isVideo) });
+      continue;
+    }
+    if (!m.field) continue;
     const file = form.get(m.field);
     if (!(file instanceof File) || file.size === 0) continue;
     try {
