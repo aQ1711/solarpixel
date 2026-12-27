@@ -22,8 +22,9 @@ import { scoreInspection, type EarthStatus } from "@/lib/inspections/scoring";
  * `data` must be a Completed inspection.
  */
 
-const HEADING = "mb-3 text-xs font-semibold uppercase tracking-wide text-stone-500";
+const HEADING = "mb-3 text-xs font-semibold uppercase tracking-wide text-stone-500 print:break-after-avoid";
 const SECTION = "mt-6 border-t border-stone-100 pt-6";
+const KEEP = "print:break-inside-avoid";
 
 const STATUS_PILL = {
   SAFE: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/40",
@@ -72,7 +73,17 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
 
   return (
     <>
-      <div className="relative overflow-hidden rounded-3xl border border-stone-200 bg-white text-stone-900 shadow-xl shadow-stone-200/50 print:overflow-visible print:rounded-none print:border-0 print:shadow-none">
+      {/* Print setup. Zero page margin is what stops the browser adding its
+          own header and footer (date, page title, address) to the PDF. The
+          spacing the page needs is rebuilt below with a repeating table
+          header and footer, so every page keeps clean margins. */}
+      <style>{"@media print { @page { size: A4; margin: 0; } }"}</style>
+      <div className="print:table print:w-full">
+        <div aria-hidden className="hidden print:table-header-group">
+          <div className="h-[10mm]" />
+        </div>
+        <div className="print:table-row-group">
+      <div className="relative overflow-hidden rounded-3xl border border-stone-200 bg-white text-stone-900 shadow-xl shadow-stone-200/50 print:mx-[12mm] print:overflow-visible print:border-0 print:shadow-none">
         {/* Centered logo watermark. Sits above the card's white background
             and below the content (the hero and body are positioned and come
             later in the DOM, so they paint over it). In print it is fixed, so
@@ -86,7 +97,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
 
         {/* Hero: same dark treatment as the quotation, score in place of the price */}
         <div
-          className="relative overflow-hidden rounded-t-3xl p-6 text-white sm:p-8 print:rounded-none print:border-b print:border-stone-300 print:p-6 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
+          className="relative overflow-hidden rounded-t-3xl p-6 text-white sm:p-8 print:rounded-t-3xl print:p-6 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]"
           style={{ background: "linear-gradient(155deg, #0F172A 0%, #0B1220 60%, #0B3B30 150%)" }}
         >
           <div aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-emerald-400/15 blur-[90px] print:hidden" />
@@ -145,7 +156,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
           </div>
 
           {score.overall !== null && (
-            <div className={SECTION}>
+            <div className={`${SECTION} ${KEEP}`}>
               <p className={HEADING}>Score Breakdown</p>
               <ul className="space-y-3">
                 {score.categories
@@ -179,7 +190,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
           )}
 
           {data.notes && (
-            <div className={SECTION}>
+            <div className={`${SECTION} ${KEEP}`}>
               <p className={HEADING}>Inspector Summary</p>
               <p className="whitespace-pre-line text-sm leading-relaxed text-stone-700">{data.notes}</p>
             </div>
@@ -263,7 +274,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
             )}
           </div>
 
-          <div className={`${SECTION} print:break-inside-avoid`}>
+          <div className={`${SECTION} ${KEEP}`}>
             <p className={HEADING}>Electrical Readings</p>
             <div className="divide-y divide-stone-100 text-sm">
               {READING_FIELDS.filter((f) => readings[f.key]).map((f) => (
@@ -298,7 +309,6 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                       <a href={v.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-medium text-emerald-700 underline underline-offset-2">
                         <ExternalLink className="h-4 w-4 print:hidden" /> {v.caption || MEDIA_KIND_LABEL[v.kind]} (video)
                       </a>
-                      <span className="hidden break-all text-xs text-stone-500 print:inline"> ({v.url})</span>
                     </li>
                   ))}
                 </ul>
@@ -307,6 +317,16 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
           )}
 
         </div>
+      </div>
+
+        </div>
+        <div aria-hidden className="hidden print:table-footer-group">
+          <div className="h-[16mm]" />
+        </div>
+      </div>
+      <div className="fixed inset-x-0 bottom-0 hidden items-center justify-between px-[12mm] pb-[6mm] text-[10px] text-stone-400 print:flex">
+        <span>Solar Pixel (Pvt) Ltd.</span>
+        <span>solarpixel.pk</span>
       </div>
 
       {whatsappHref && (

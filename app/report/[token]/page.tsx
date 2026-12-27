@@ -44,8 +44,8 @@ export default async function PublicReportPage({ params }: { params: Promise<{ t
       <div className="sticky top-0 z-30 print:hidden">
         <SiteHeader />
       </div>
-      <main className="px-4 pb-10 pt-5 print:py-0 sm:px-6">
-        <div className="mx-auto max-w-2xl">
+      <main className="px-4 pb-10 pt-5 print:p-0 sm:px-6">
+        <div className="mx-auto max-w-2xl print:max-w-none">
           <div className="mb-4 flex items-center justify-end print:hidden">
             <ReportActions cardUrl={`/report/${token}/card`} />
           </div>
