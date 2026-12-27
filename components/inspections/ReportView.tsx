@@ -1,4 +1,4 @@
-import { CheckCircle2, ExternalLink, Star } from "lucide-react";
+import { CheckCircle2, Star } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import {
   MEDIA_KIND_LABEL,
@@ -64,7 +64,6 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
   const batteries = data.batteries ?? [];
   const media = data.media ?? [];
   const photos = media.filter((m) => !m.isVideo);
-  const videos = media.filter((m) => m.isVideo);
   const readings = data.readings ?? {};
   const inspectedOn = fmtDate(data.completedAt ?? data.scheduledDate);
   const panels =
@@ -286,9 +285,9 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
             </div>
           </div>
 
-          {(photos.length > 0 || videos.length > 0) && (
+          {photos.length > 0 && (
             <div className={SECTION}>
-              <p className={HEADING}>Photo and Video Evidence</p>
+              <p className={HEADING}>Photo Evidence</p>
               {photos.length > 0 && (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {photos.map((m, i) => (
@@ -301,17 +300,6 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                     </figure>
                   ))}
                 </div>
-              )}
-              {videos.length > 0 && (
-                <ul className="mt-3 space-y-1.5 text-sm">
-                  {videos.map((v, i) => (
-                    <li key={v.url + i}>
-                      <a href={v.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-medium text-emerald-700 underline underline-offset-2">
-                        <ExternalLink className="h-4 w-4 print:hidden" /> {v.caption || MEDIA_KIND_LABEL[v.kind]} (video)
-                      </a>
-                    </li>
-                  ))}
-                </ul>
               )}
             </div>
           )}
