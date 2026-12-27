@@ -89,7 +89,7 @@ export default function AdminInspectionsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-stone-900">Field Inspections</h1>
-          <p className="text-sm text-stone-600">Plan a visit, send the field link, then print the customer report.</p>
+          
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => void load()} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50">
@@ -160,7 +160,7 @@ export default function AdminInspectionsPage() {
           <Loader2 className="h-4 w-4 animate-spin" /> Loading
         </div>
       ) : items && items.length === 0 ? (
-        <div className={`${CARD} text-center text-sm text-stone-600`}>No inspections yet. Use Plan a visit to create the first ticket.</div>
+        <div className={`${CARD} text-center text-sm text-stone-600`}>No inspections yet</div>
       ) : (
         <ul className="space-y-3">
           {items?.map((i) => (
@@ -179,11 +179,11 @@ export default function AdminInspectionsPage() {
                   </div>
                   <p className="mt-1 font-medium text-stone-900">{i.customerName}</p>
                   <p className="text-sm text-stone-600">
-                    {i.siteAddress} · {i.systemSizeKw} kW · {i.inverterModel}
+                    {i.siteAddress}, {i.systemSizeKw} kW, {i.inverterModel}
                   </p>
                   <p className="text-xs text-stone-500">
-                    Scheduled {new Date(i.scheduledDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
-                    {i.installerName ? ` · Installer: ${i.installerName}` : ""}
+                    {new Date(i.scheduledDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                    {i.installerName ? `  ${i.installerName}` : ""}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -216,7 +216,7 @@ function ScoreChip({ i }: { i: InspectionDTO }) {
   const sc = scoreInspection(i);
   if (sc.overall === null) return null;
   const tone = sc.tone === "green" ? "bg-emerald-600" : sc.tone === "amber" ? "bg-amber-500" : "bg-red-600";
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold text-white ${tone}`}>Score {sc.overall}/100 · {sc.grade}</span>;
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold text-white ${tone}`}>{sc.overall}/100 {sc.grade}</span>;
 }
 
 function Labeled({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {

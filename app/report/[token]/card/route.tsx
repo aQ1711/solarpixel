@@ -54,28 +54,27 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
                 <div style={{ display: "flex", width: 22, height: 22, borderRadius: 6, background: ORANGE, marginRight: 12 }} />
                 <div style={{ display: "flex", fontSize: 30, fontWeight: 700, color: INK }}>Solar Pixel</div>
               </div>
-              <div style={{ display: "flex", fontSize: 22, color: MUTED, letterSpacing: 3 }}>INSPECTION REPORT</div>
+              <div style={{ display: "flex", fontSize: 22, color: MUTED, letterSpacing: 3 }}>INSPECTION</div>
             </div>
 
             <div style={{ display: "flex", flexDirection: "column" }}>
               <div style={{ display: "flex", fontSize: 54, fontWeight: 700, color: INK, lineHeight: 1.1 }}>{trim(data.customerName, 28)}</div>
               <div style={{ display: "flex", fontSize: 26, color: MUTED, marginTop: 10 }}>{trim(data.siteAddress, 56)}</div>
               <div style={{ display: "flex", fontSize: 24, color: INK, marginTop: 14 }}>
-                {data.systemSizeKw} kW system
-                {data.panelBrand ? `  |  ${data.panelBrand}` : ""}
-                {`  |  ${date}`}
+                <div style={{ display: "flex", marginRight: 28 }}>{`${data.systemSizeKw} kW`}</div>
+                <div style={{ display: "flex" }}>{date}</div>
               </div>
             </div>
 
             <div style={{ display: "flex" }}>
               {pill("Earthing", EARTH_TEXT[score.earthing.status], EARTH_COLOR[score.earthing.status])}
-              {pill("Issues found", String(issues), issues === 0 ? "#059669" : "#DC2626")}
+              {pill("Issues", String(issues), issues === 0 ? "#059669" : "#DC2626")}
               {pill("Inverters", String(inv), INK)}
               {pill("Batteries", bat === 0 ? "None" : String(bat), INK)}
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 20, color: MUTED }}>
-              <div style={{ display: "flex" }}>Ticket {data.ticketCode}</div>
+              <div style={{ display: "flex" }}>{data.ticketCode}</div>
               <div style={{ display: "flex" }}>{data.overallStatus ? OVERALL_STATUS_LABEL[data.overallStatus] : ""}</div>
             </div>
           </div>
@@ -87,10 +86,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
 
           {/* Score stub */}
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", width: 340, padding: 24 }}>
-            <div style={{ display: "flex", fontSize: 22, color: MUTED, letterSpacing: 3, marginBottom: 14 }}>SYSTEM SCORE</div>
+            <div style={{ display: "flex", fontSize: 22, color: MUTED, letterSpacing: 3, marginBottom: 14 }}>SCORE</div>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", width: 210, height: 210, borderRadius: 105, background: color }}>
-              <div style={{ display: "flex", fontSize: 96, fontWeight: 700, color: "#FFFFFF", lineHeight: 1 }}>{score.overall ?? "-"}</div>
-              <div style={{ display: "flex", fontSize: 22, color: "#FFFFFF", marginTop: 4 }}>out of 100</div>
+              <div style={{ display: "flex", fontSize: 96, fontWeight: 700, color: "#FFFFFF", lineHeight: 1 }}>{score.overall ?? "NA"}</div>
+              <div style={{ display: "flex", fontSize: 22, color: "#FFFFFF", marginTop: 4 }}>/ 100</div>
             </div>
             <div style={{ display: "flex", fontSize: 34, fontWeight: 700, color, marginTop: 18 }}>{score.grade}</div>
           </div>

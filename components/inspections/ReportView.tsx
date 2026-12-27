@@ -12,7 +12,7 @@ import {
   type DefectPriority,
   type InspectionDTO,
 } from "@/lib/inspections/checklist";
-import { AC_VOLTAGE_MAX, AC_VOLTAGE_MIN, EARTH_GOOD_MAX_OHM, EARTH_MARGINAL_MAX_OHM, scoreInspection, type EarthStatus } from "@/lib/inspections/scoring";
+import { scoreInspection, type EarthStatus } from "@/lib/inspections/scoring";
 
 /**
  * The customer-facing inspection report. Deliberately laid out like the
@@ -103,16 +103,12 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
             <span className="font-mono text-[10.5px] text-white/60">{inspectedOn}</span>
           </div>
           <h1 className="relative mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">{data.ticketCode}</h1>
-          <p className="relative mt-1 text-xs text-white/50 sm:text-sm">
-            {data.systemSizeKw} kW solar system · {inverters.length || 1} inverter{(inverters.length || 1) === 1 ? "" : "s"}
-            {batteries.length ? ` · ${batteries.length} batter${batteries.length === 1 ? "y" : "ies"}` : ""}
-          </p>
 
           <div className="relative mt-5 flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="font-mono text-[10px] uppercase tracking-wider text-white/50">System Score</p>
               <p className={`mt-0.5 font-mono text-4xl font-bold leading-none sm:text-5xl ${scoreTone}`}>
-                {score.overall ?? "-"}
+                {score.overall ?? "NA"}
                 <span className="text-lg font-medium text-white/50"> / 100</span>
               </p>
               <p className="mt-1.5 text-sm font-semibold text-white/90">{score.grade}</p>
@@ -143,9 +139,8 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
             <dl className="divide-y divide-stone-100 text-sm">
               <Row label="Customer" value={data.customerName} />
               <Row label="Site address" value={data.siteAddress} />
-              <Row label="Installer" value={data.installerName || "Not listed"} />
-              <Row label="Inspected by" value={data.inspectorName || "Solar Pixel inspection team"} />
-              <Row label="Inspection date" value={inspectedOn} />
+              {data.installerName && <Row label="Installer" value={data.installerName} />}
+              {data.inspectorName && <Row label="Inspected by" value={data.inspectorName} />}
             </dl>
           </div>
 
@@ -161,7 +156,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                         <span className="text-stone-700">{c.label}</span>
                         <span className="font-medium tabular-nums text-stone-900">
                           {c.score}/100
-                          {c.issues ? <span className="font-normal text-stone-500">{`, ${c.issues} issue${c.issues === 1 ? "" : "s"}`}</span> : null}
+                          {c.issues ? <span className="ml-2 font-normal text-red-600">{`${c.issues} issue${c.issues === 1 ? "" : "s"}`}</span> : null}
                         </span>
                       </div>
                       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-stone-100 print:[-webkit-print-color-adjust:exact] print:[print-color-adjust:exact]">
@@ -177,10 +172,9 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                 <span className="text-stone-600">Earthing status</span>
                 <span className={`rounded-full px-3 py-0.5 text-xs font-semibold ring-1 ${EARTH_STYLE[score.earthing.status]}`}>
                   {EARTH_LABEL[score.earthing.status]}
-                  {score.earthing.ohms !== null ? `, ${score.earthing.ohms} Ohm` : ""}
+                  {score.earthing.ohms !== null ? ` ${score.earthing.ohms} Ohm` : ""}
                 </span>
               </div>
-              {score.capped && <p className="mt-2 text-xs text-red-700">The score is capped because at least one high-priority item needs attention.</p>}
             </div>
           )}
 
@@ -195,7 +189,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
             <p className={HEADING}>Findings{defects.length ? ` (${defects.length})` : ""}</p>
             {defects.length === 0 ? (
               <p className="flex items-center gap-2 text-sm text-emerald-700">
-                <CheckCircle2 className="h-4 w-4" /> No defects were found during this inspection.
+                <CheckCircle2 className="h-4 w-4" /> No defects found
               </p>
             ) : (
               <ol className="space-y-2">
@@ -239,11 +233,9 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                   <div key={i} className="rounded-2xl border border-stone-200 p-4 print:break-inside-avoid">
                     <p className="text-sm font-semibold text-stone-900">
                       {u.label}
-                      {u.model ? `, ${u.model}` : ""}
+                      {u.model ? ` ${u.model}` : ""}
                     </p>
-                    <p className="text-xs text-stone-500">
-                      {u.serial ? `Serial ${u.serial}` : "Serial not recorded"} · {u.outputKw ? `${u.outputKw} kW output at inspection` : "Output not recorded"}
-                    </p>
+                    <Facts items={[u.serial && `Serial ${u.serial}`, u.outputKw && `${u.outputKw} kW output`]} />
                     <UnitChecks checks={u.checks} defs={INVERTER_CHECKS} />
                   </div>
                 ))}
@@ -254,18 +246,16 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
           <div className={SECTION}>
             <p className={HEADING}>Batteries{batteries.length ? ` (${batteries.length})` : ""}</p>
             {batteries.length === 0 ? (
-              <p className="text-sm text-stone-600">No battery is installed at this site.</p>
+              <p className="text-sm text-stone-600">No battery installed</p>
             ) : (
               <div className="space-y-3">
                 {batteries.map((u, i) => (
                   <div key={i} className="rounded-2xl border border-stone-200 p-4 print:break-inside-avoid">
                     <p className="text-sm font-semibold text-stone-900">
                       {u.label}
-                      {u.model ? `, ${u.model}` : ""}
+                      {u.model ? ` ${u.model}` : ""}
                     </p>
-                    <p className="text-xs text-stone-500">
-                      {[u.capacityKwh && `${u.capacityKwh} kWh`, u.voltageV && `${u.voltageV} V`, u.socPercent && `${u.socPercent}% charge`, u.tempC && `${u.tempC} C`].filter(Boolean).join(" · ") || "No readings recorded"}
-                    </p>
+                    <Facts items={[u.capacityKwh && `${u.capacityKwh} kWh`, u.voltageV && `${u.voltageV} V`, u.socPercent && `${u.socPercent}% charge`, u.tempC && `${u.tempC} C`]} />
                     <UnitChecks checks={u.checks} defs={BATTERY_CHECKS} />
                   </div>
                 ))}
@@ -276,16 +266,13 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
           <div className={`${SECTION} print:break-inside-avoid`}>
             <p className={HEADING}>Electrical Readings</p>
             <div className="divide-y divide-stone-100 text-sm">
-              {READING_FIELDS.map((f) => (
+              {READING_FIELDS.filter((f) => readings[f.key]).map((f) => (
                 <div key={f.key} className="flex items-center justify-between gap-3 py-2.5">
                   <span className="text-stone-600">{f.label}</span>
-                  <span className="font-medium tabular-nums text-stone-900">{readings[f.key] ? `${readings[f.key]} ${f.unit}` : <span className="font-normal text-stone-400">Not recorded</span>}</span>
+                  <span className="font-medium tabular-nums text-stone-900">{`${readings[f.key]} ${f.unit}`}</span>
                 </div>
               ))}
             </div>
-            <p className="mt-2 text-xs text-stone-400">
-              Reference: AC voltage {AC_VOLTAGE_MIN} to {AC_VOLTAGE_MAX} V. Earth resistance {EARTH_GOOD_MAX_OHM} Ohm or less is good, up to {EARTH_MARGINAL_MAX_OHM} Ohm is marginal.
-            </p>
           </div>
 
           {(photos.length > 0 || videos.length > 0) && (
@@ -298,7 +285,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={m.url} alt={m.caption || MEDIA_KIND_LABEL[m.kind]} className="aspect-[4/3] w-full rounded-xl border border-stone-200 object-cover" />
                       <figcaption className="mt-1.5 text-xs leading-snug text-stone-600">
-                        <span className="font-semibold text-stone-800">{MEDIA_KIND_LABEL[m.kind]}.</span> {m.caption}
+                        {m.caption || MEDIA_KIND_LABEL[m.kind]}
                       </figcaption>
                     </figure>
                   ))}
@@ -309,7 +296,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                   {videos.map((v, i) => (
                     <li key={v.url + i}>
                       <a href={v.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 font-medium text-emerald-700 underline underline-offset-2">
-                        <ExternalLink className="h-4 w-4 print:hidden" /> Watch video: {v.caption || MEDIA_KIND_LABEL[v.kind]}
+                        <ExternalLink className="h-4 w-4 print:hidden" /> {v.caption || MEDIA_KIND_LABEL[v.kind]} (video)
                       </a>
                       <span className="hidden break-all text-xs text-stone-500 print:inline"> ({v.url})</span>
                     </li>
@@ -319,10 +306,6 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
             </div>
           )}
 
-          <p className="mt-6 text-xs leading-relaxed text-stone-400">
-            This report is based on an on-site visual and electrical inspection by Solar Pixel and reflects conditions on the day of inspection. Issues marked
-            High priority should be corrected as soon as possible.
-          </p>
         </div>
       </div>
 
@@ -333,7 +316,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
           rel="noopener noreferrer"
           className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-emerald-500 text-sm font-semibold text-white shadow-sm transition-colors duration-200 hover:bg-emerald-600 print:hidden"
         >
-          Discuss this report on WhatsApp
+          Discuss on WhatsApp
         </a>
       )}
     </>
@@ -350,6 +333,18 @@ function Tile({ label, value }: { label: string; value: string }) {
       <p className="text-xs text-stone-500">{label}</p>
       <p className="mt-0.5 text-lg font-bold text-stone-900">{value}</p>
     </div>
+  );
+}
+
+function Facts({ items }: { items: (string | false | undefined)[] }) {
+  const shown = items.filter(Boolean) as string[];
+  if (!shown.length) return null;
+  return (
+    <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-stone-500">
+      {shown.map((t) => (
+        <span key={t}>{t}</span>
+      ))}
+    </p>
   );
 }
 

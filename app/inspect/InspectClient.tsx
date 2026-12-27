@@ -96,8 +96,7 @@ export default function InspectClient() {
         {!code || (loadError && !visit) ? (
           <form onSubmit={openCode} className={`${CARD} space-y-3`}>
             <h1 className="text-xl font-semibold">Enter your ticket code</h1>
-            <p className="text-sm text-slate-600">You will find it in the message or link you were sent. It starts with INS-.</p>
-            <label htmlFor="ticket-code" className="block text-sm font-medium text-slate-700">
+                        <label htmlFor="ticket-code" className="block text-sm font-medium text-slate-700">
               Ticket code
             </label>
             <input
@@ -123,7 +122,7 @@ export default function InspectClient() {
             <Loader2 className="h-5 w-5 animate-spin" /> Opening your ticket
           </div>
         ) : visit.status === "COMPLETED" ? (
-          <Done title="This inspection is already submitted" visit={visit} />
+          <Done title="Already submitted" visit={visit} />
         ) : (
           <FieldForm visit={visit} />
         )}
@@ -138,7 +137,7 @@ function Done({ title, visit }: { title: string; visit: PublicInspectionDTO }) {
       <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
       <h1 className="text-xl font-semibold">{title}</h1>
       <p className="text-sm text-slate-600">
-        Ticket {visit.ticketCode} for {visit.customerName}. The Solar Pixel office will prepare the customer report.
+        {visit.ticketCode}
       </p>
     </div>
   );
@@ -278,11 +277,11 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
       window.scrollTo({ top: 0 });
     } catch {
       setProgress(null);
-      setError("Upload failed. Check your connection and press Submit again. Your answers are still here.");
+      setError("Upload failed. Check your connection and submit again.");
     }
   }
 
-  if (submitted) return <Done title="Inspection submitted. Thank you." visit={visit} />;
+  if (submitted) return <Done title="Inspection submitted" visit={visit} />;
 
   const busy = progress !== null;
   const date = new Date(visit.scheduledDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -331,9 +330,6 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
                   N/A
                 </ResultButton>
               </div>
-              {a.result === "ISSUE" && (
-                <p className="mt-2 text-xs font-medium text-red-700">Add a short remark and a close-up photo below.</p>
-              )}
               <input
                 value={a.remark}
                 onChange={(e) => setAnswers((s) => ({ ...s, [item.id]: { ...s[item.id], remark: e.target.value } }))}
@@ -463,9 +459,9 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
 
       <section className={`${CARD} space-y-4`}>
         <h2 className="text-lg font-semibold">Photos and videos</h2>
-        <FilePick label="Full walkthrough video" hint="One video of the roof, structure and panels" accept="video/*" file={walkthrough} onFile={setWalkthrough} video />
-        <FilePick label="Inverter screen photo" hint="Showing the current generation" accept="image/*" file={inverterPhoto} onFile={setInverterPhoto} />
-        <FilePick label="Open DB box photo" hint="Breakers and wiring inside" accept="image/*" file={dbPhoto} onFile={setDbPhoto} />
+        <FilePick label="Full walkthrough video" hint="Roof, structure, panels" accept="video/*" file={walkthrough} onFile={setWalkthrough} video />
+        <FilePick label="Inverter screen photo" hint="Showing generation" accept="image/*" file={inverterPhoto} onFile={setInverterPhoto} />
+        <FilePick label="Open DB box photo" hint="Breakers and wiring" accept="image/*" file={dbPhoto} onFile={setDbPhoto} />
 
         <div className="space-y-2">
           <p className="text-sm font-medium text-slate-700">Defect close-ups{issueCount > 0 ? ` (${issueCount} issue${issueCount > 1 ? "s" : ""} marked)` : ""}</p>
@@ -586,7 +582,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
           "Submit inspection"
         )}
       </button>
-      {busy && <p className="text-center text-sm text-slate-600">Keep this page open until the upload finishes.</p>}
+      {busy && <p className="text-center text-sm text-slate-600">Keep this page open</p>}
     </>
   );
 }

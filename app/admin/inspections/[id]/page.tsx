@@ -43,7 +43,7 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
   if (data.status !== "COMPLETED" || !data.checklist)
     return (
       <div className="p-6 text-sm text-stone-700">
-        This inspection has not been submitted yet. <Link href="/admin/inspections" className="underline">Back to inspections</Link>
+        Not submitted yet. <Link href="/admin/inspections" className="underline">Back to inspections</Link>
       </div>
     );
 
@@ -72,7 +72,7 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
         </button>
       </div>
       <div className="mb-3 flex flex-wrap gap-2 rounded-xl border border-stone-200 bg-white p-3 print:hidden">
-        <p className="w-full text-xs font-medium text-stone-600">Share with the customer</p>
+        <p className="w-full text-xs font-medium text-stone-600">Share</p>
         <button type="button" onClick={() => void copyLink()} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50">
           {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Link2 className="h-4 w-4" />} {copied ? "Copied" : "Copy customer link"}
         </button>
@@ -86,7 +86,6 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
           Preview customer page
         </a>
       </div>
-      <p className="mb-3 text-xs text-stone-500 print:hidden">In the print window, choose &quot;Save as PDF&quot; as the destination.</p>
       <ReportView data={data} />
     </div>
   );
