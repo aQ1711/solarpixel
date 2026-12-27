@@ -62,7 +62,7 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-4 sm:p-6 print:max-w-none print:p-0">
+    <div className="mx-auto max-w-2xl p-4 sm:p-6 print:max-w-none print:p-0">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
         <Link href="/admin/inspections" className="flex items-center gap-1.5 text-sm text-stone-600 hover:text-stone-900">
           <ArrowLeft className="h-4 w-4" /> All inspections

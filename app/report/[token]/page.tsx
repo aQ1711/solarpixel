@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ReportView } from "@/components/inspections/ReportView";
 import { getInspectionByReportToken } from "@/lib/inspections/server";
 import { scoreInspection } from "@/lib/inspections/scoring";
+import { SiteHeader } from "@/components/SiteHeader";
 import { ReportActions } from "./PrintButton";
 
 /**
@@ -34,15 +35,23 @@ export default async function PublicReportPage({ params }: { params: Promise<{ t
   const data = await getInspectionByReportToken(token);
   if (!data) notFound();
 
+  const wa = process.env.NEXT_PUBLIC_WHATSAPP_BUSINESS_NUMBER || "923000000000";
+  const waMessage = `Assalam o Alaikum! I'm reviewing my Solar Pixel inspection report (Ticket ${data.ticketCode}) and would like to discuss it.`;
+
   return (
-    <main className="min-h-dvh bg-[#FAF8F5] px-4 py-5 print:bg-white print:p-0">
-      <div className="mx-auto mb-4 flex max-w-3xl flex-wrap items-center justify-between gap-3 print:hidden">
-        <p className="text-base font-semibold text-slate-900">Solar Pixel</p>
-        <ReportActions cardUrl={`/report/${token}/card`} />
+    <div className="min-h-dvh bg-stone-50 print:bg-white">
+      {/* Same glass bar as the quotation page; screen only, the printed report carries its own branding. */}
+      <div className="sticky top-0 z-30 print:hidden">
+        <SiteHeader />
       </div>
-      <div className="mx-auto max-w-3xl print:max-w-none">
-        <ReportView data={data} />
-      </div>
-    </main>
+      <main className="px-4 pb-10 pt-5 print:py-0 sm:px-6">
+        <div className="mx-auto max-w-2xl">
+          <div className="mb-4 flex items-center justify-end print:hidden">
+            <ReportActions cardUrl={`/report/${token}/card`} />
+          </div>
+          <ReportView data={data} whatsappHref={`https://wa.me/${wa}?text=${encodeURIComponent(waMessage)}`} />
+        </div>
+      </main>
+    </div>
   );
 }
