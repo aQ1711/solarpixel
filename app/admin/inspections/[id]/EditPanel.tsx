@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { Loader2, Plus, Trash2, X } from "lucide-react";
 import { internalFetch, type ApiJson } from "@/lib/internal/access";
 import {
   BATTERY_CHECKS,
@@ -88,6 +88,21 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
   const setUnitCheck = <T extends { checks: UnitCheck[] }>(list: T[], set: (l: T[]) => void, ui: number, c: UnitCheck) =>
     set(list.map((u, i) => (i === ui ? { ...u, checks: u.checks.map((x) => (x.id === c.id ? c : x)) } : u)));
 
+  const blankChecks = (defs: readonly { id: string }[]): UnitCheck[] => defs.map((d) => ({ id: d.id, result: "OK", remark: "" }));
+  // Photos are tied to a unit by its position, so only the last unit can be removed (its photos go with it).
+  const dropUnitPhotos = (prefix: string) =>
+    setRemoved((r) => [...r, ...(data.media ?? []).filter((m) => m.point?.startsWith(prefix) && !r.includes(m.url)).map((m) => m.url)]);
+  const addInverter = () => setInverters([...inverters, { label: `Inverter ${inverters.length + 1}`, model: "", serial: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) }]);
+  const addBattery = () => setBatteries([...batteries, { label: `Battery ${batteries.length + 1}`, model: "", capacityKwh: "", voltageV: "", socPercent: "", tempC: "", checks: blankChecks(BATTERY_CHECKS) }]);
+  const removeLastInverter = () => {
+    dropUnitPhotos(`inv${inverters.length - 1}:`);
+    setInverters(inverters.slice(0, -1));
+  };
+  const removeLastBattery = () => {
+    dropUnitPhotos(`bat${batteries.length - 1}:`);
+    setBatteries(batteries.slice(0, -1));
+  };
+
   async function save() {
     setSaving(true);
     setError(null);
@@ -148,7 +163,14 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
 
           {inverters.map((u, ui) => (
             <div key={`i${ui}`} className="mt-4">
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{u.label || `Inverter ${ui + 1}`}</p>
+              <div className="mb-1 flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{u.label || `Inverter ${ui + 1}`}</p>
+                {ui === inverters.length - 1 && inverters.length > 1 && (
+                  <button type="button" onClick={removeLastInverter} className="flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium text-red-700 hover:bg-red-50">
+                    <Trash2 className="h-4 w-4" /> Remove
+                  </button>
+                )}
+              </div>
               <div className="mb-1 grid gap-2 sm:grid-cols-2">
                 <input className={field} placeholder="Model" value={u.model} onChange={(e) => setInverters(inverters.map((x, i) => (i === ui ? { ...x, model: e.target.value } : x)))} />
                 <input className={field} placeholder="Serial" value={u.serial} onChange={(e) => setInverters(inverters.map((x, i) => (i === ui ? { ...x, serial: e.target.value } : x)))} />
@@ -161,13 +183,30 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
 
           {batteries.map((u, ui) => (
             <div key={`b${ui}`} className="mt-4">
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{u.label || `Battery ${ui + 1}`}</p>
+              <div className="mb-1 flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">{u.label || `Battery ${ui + 1}`}</p>
+                {ui === batteries.length - 1 && (
+                  <button type="button" onClick={removeLastBattery} className="flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium text-red-700 hover:bg-red-50">
+                    <Trash2 className="h-4 w-4" /> Remove
+                  </button>
+                )}
+              </div>
               <input className={`${field} mb-1`} placeholder="Model" value={u.model} onChange={(e) => setBatteries(batteries.map((x, i) => (i === ui ? { ...x, model: e.target.value } : x)))} />
               {BATTERY_CHECKS.map((d) => (
                 <CheckRow key={d.id} label={SHORT_LABEL[d.id] ?? d.label} check={u.checks.find((c) => c.id === d.id)!} onChange={(n) => setUnitCheck(batteries, setBatteries, ui, n)} />
               ))}
             </div>
           ))}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" onClick={addInverter} disabled={inverters.length >= 12} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50">
+              <Plus className="h-4 w-4" /> Add inverter
+            </button>
+            <button type="button" onClick={addBattery} disabled={batteries.length >= 24} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50">
+              <Plus className="h-4 w-4" /> Add battery
+            </button>
+            {batteries.length === 0 && <p className="self-center text-xs text-stone-500">No battery on this report.</p>}
+          </div>
 
           <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-stone-500">Readings</p>
           <div className="grid gap-3 sm:grid-cols-3">
