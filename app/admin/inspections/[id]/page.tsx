@@ -7,6 +7,7 @@ import { useAdminAuth } from "@/components/admin/AdminAuthContext";
 import { EditPanel } from "./EditPanel";
 import { ReportView } from "@/components/inspections/ReportView";
 import { internalFetch, type ApiJson } from "@/lib/internal/access";
+import { printReport } from "@/lib/inspections/printReport";
 import { scoreInspection } from "@/lib/inspections/scoring";
 import type { InspectionDTO } from "@/lib/inspections/checklist";
 
@@ -82,7 +83,7 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
         <button type="button" onClick={() => setEditing((v) => !v)} className="flex h-10 items-center gap-2 rounded-lg border border-stone-300 bg-white px-4 text-sm font-medium text-stone-700 hover:bg-stone-50">
           <Pencil className="h-4 w-4" /> {editing ? "Close editor" : "Edit"}
         </button>
-        <button type="button" onClick={() => window.print()} className="flex h-10 items-center gap-2 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white hover:bg-violet-800">
+        <button type="button" onClick={() => printReport(data.ticketCode)} className="flex h-10 items-center gap-2 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white hover:bg-violet-800">
           <Download className="h-4 w-4" /> Download PDF
         </button>
         </div>
@@ -95,7 +96,7 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
         <a href={`https://wa.me/?text=${encodeURIComponent(waText)}`} target="_blank" rel="noreferrer" className="flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700">
           <MessageCircle className="h-4 w-4" /> Share on WhatsApp
         </a>
-        <a href={`/report/${data.reportToken}/card`} download={`inspection-ticket-${data.ticketCode}.png`} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50">
+        <a href={`/report/${data.reportToken}/card`} download={`Solar-Pixel-Inspection-Ticket-${data.ticketCode}.png`} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 text-sm text-stone-700 hover:bg-stone-50">
           <ImageIcon className="h-4 w-4" /> Download ticket image
         </a>
         <a href={link} target="_blank" rel="noreferrer" className="flex h-10 items-center rounded-lg px-3 text-sm text-violet-700 underline">
