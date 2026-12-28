@@ -1,8 +1,4 @@
-import {
-  Activity, BatteryFull, CalendarDays, Camera, Cable, Check, CircleGauge, ClipboardList, Compass, Cpu, Droplets, Frame, Gauge, ListChecks,
-  MapPin, Minus, Monitor, PanelTop, Plug, PlugZap, ShieldAlert, ShieldCheck, Sun, Tag, Thermometer, ToggleRight, TriangleAlert, User, Waves, Wrench, X, Zap,
-  type LucideIcon,
-} from "lucide-react";
+import { BatteryFull, Check, Cpu, Minus, PanelTop, ShieldAlert, ShieldCheck, TriangleAlert, Wrench, X, Zap, type LucideIcon } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { BrandMark } from "@/components/BrandMark";
 import { GalleryImage, GalleryProvider, PhotoMosaic, type GalleryPhoto } from "@/components/inspections/Gallery";
@@ -55,17 +51,6 @@ const NOTE_STYLE = {
   MINOR: { bg: "#FBF1DC", border: "#EEB868" },
   SAFE: { bg: "#E6F5EF", border: "#A7DCC9" },
 } as const;
-
-/** One icon per check or reading, so a row is recognisable before it is read. */
-const CHECK_ICON: Record<string, LucideIcon> = {
-  panels: Sun, frame: Frame, orientation: Compass, waterproofing: Droplets, wiring: Cable, connectors: Plug, labels: Tag,
-  dbBox: ToggleRight, earthing: Waves, lightningArrestor: Zap, mount: Wrench, screen: Monitor,
-  terminals: PlugZap, operation: Activity, condition: Thermometer,
-};
-const READING_ICON: Record<string, LucideIcon> = {
-  earthResistanceOhm: Waves, acVoltageLN: Zap, acVoltageLE: Zap, acVoltageNE: Zap, stringDcVoltage: PlugZap, currentGenerationKw: Sun,
-};
-const CATEGORY_ICON: Record<string, LucideIcon> = { panels: Sun, electrical: Cable, earthing: Waves, inverters: Cpu, battery: BatteryFull, batteries: BatteryFull };
 
 function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-PK", { day: "numeric", month: "long", year: "numeric" });
@@ -168,12 +153,8 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                 <div className="grid min-w-0 content-start gap-4 print:grid-cols-2">
                   <div>
                     <h1 className="text-xl font-extrabold leading-tight tracking-tight">{data.customerName}</h1>
-                    <p className="mt-1 flex items-start gap-1.5 text-sm text-slate-600">
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /> {data.siteAddress}
-                    </p>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                      <CalendarDays className="h-4 w-4 shrink-0 text-slate-400" /> {inspectedOn}
-                    </p>
+                    <p className="mt-0.5 text-sm text-slate-600">{data.siteAddress}</p>
+                    <p className="text-xs text-slate-500">{inspectedOn}</p>
                     <div className="mt-3 flex items-end gap-3">
                       <p className="font-mono text-6xl font-bold leading-none tabular-nums" style={{ color: tone }}>
                         {score.overall ?? "NA"}
@@ -196,14 +177,8 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                           const col = v >= 70 ? TEAL : v >= 50 ? GOLD : CORAL;
                           return (
                             <li key={c.id}>
-                              <div className="flex items-center justify-between text-[13px]">
-                                <span className="flex items-center gap-1.5 font-medium">
-                                  {(() => {
-                                    const I = CATEGORY_ICON[c.id] ?? CircleGauge;
-                                    return <I className="h-4 w-4 shrink-0" style={{ color: col }} />;
-                                  })()}
-                                  {c.label}
-                                </span>
+                              <div className="flex items-baseline justify-between text-[13px]">
+                                <span className="font-medium">{c.label}</span>
                                 <span className="font-mono font-bold tabular-nums">{v}</span>
                               </div>
                               <div className={`mt-0.5 h-1.5 rounded-full bg-slate-200 ${EXACT}`}>
@@ -275,18 +250,15 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
 
               {/* Checks, equipment and readings in three columns */}
               <div className={`grid gap-x-6 md:grid-cols-3 print:grid-cols-3 ${KEEP}`}>
-                <Section icon={ListChecks} label="Site checks">
+                <Section label="Site checks">
                   <Ticks items={checklist.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? c.id }))} />
                 </Section>
 
-                <Section icon={Cpu} label="Equipment">
+                <Section label="Equipment">
                   <div className="space-y-3">
                     {inverters.map((u, i) => (
                       <div key={`i${i}`}>
-                        <p className="mb-1 flex items-center gap-1.5 text-[13px] font-bold leading-snug">
-                          <Cpu className="h-4 w-4 shrink-0" style={{ color: NAVY }} />
-                          {`${u.label}${u.model ? ` ${u.model}` : ""}`}
-                        </p>
+                        <p className="mb-1 text-[13px] font-bold leading-snug">{`${u.label}${u.model ? ` ${u.model}` : ""}`}</p>
                         <Ticks items={u.checks.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? INVERTER_CHECKS.find((d) => d.id === c.id)?.label ?? c.id }))} />
                       </div>
                     ))}
@@ -295,10 +267,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                     ) : (
                       batteries.map((u, i) => (
                         <div key={`b${i}`}>
-                          <p className="mb-1 flex items-center gap-1.5 text-[13px] font-bold leading-snug">
-                            <BatteryFull className="h-4 w-4 shrink-0" style={{ color: NAVY }} />
-                            {`${u.label}${u.model ? ` ${u.model}` : ""}`}
-                          </p>
+                          <p className="mb-1 text-[13px] font-bold leading-snug">{`${u.label}${u.model ? ` ${u.model}` : ""}`}</p>
                           <Ticks items={u.checks.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? BATTERY_CHECKS.find((d) => d.id === c.id)?.label ?? c.id }))} />
                         </div>
                       ))
@@ -307,17 +276,11 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                 </Section>
 
                 {recorded.length > 0 && (
-                  <Section icon={Gauge} label="Readings">
+                  <Section label="Readings">
                     <dl className="divide-y divide-slate-200 text-[13px]">
                       {recorded.map((f) => (
                         <div key={f.key} className="flex items-baseline justify-between gap-2 py-1.5 first:pt-0">
-                          <dt className="flex items-center gap-1.5 text-slate-600">
-                            {(() => {
-                              const I = READING_ICON[f.key] ?? Gauge;
-                              return <I className="h-4 w-4 shrink-0 text-slate-400" />;
-                            })()}
-                            {READING_SHORT[f.key] ?? f.label}
-                          </dt>
+                          <dt className="text-slate-600">{READING_SHORT[f.key] ?? f.label}</dt>
                           <dd className="font-mono font-bold tabular-nums" style={{ color: readingColour(f.key) }}>
                             {readings[f.key]} {f.unit}
                             {f.key === "earthResistanceOhm" && EARTH_LABEL[score.earthing.status] ? (
@@ -333,7 +296,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
 
               {/* The PDF cannot open a viewer, so it gets every photo in a plain grid */}
               {gallery.length > 0 && (
-                <Section icon={Camera} label="Photos" className="hidden print:block">
+                <Section label="Photos" className="hidden print:block">
                   <div className="grid grid-cols-4 gap-2">
                     {gallery.map((p) => (
                       <figure key={p.url} className="print:break-inside-avoid">
@@ -352,10 +315,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                   {data.inspectorName && (
                     <>
                       <p className="text-[11px] text-slate-500">Inspected by</p>
-                      <p className="flex items-center gap-1.5 font-bold">
-                        <User className="h-4 w-4 text-slate-400" />
-                        {data.inspectorName}
-                      </p>
+                      <p className="font-bold">{data.inspectorName}</p>
                     </>
                   )}
                 </div>
@@ -410,23 +370,18 @@ function Mark({ result }: { result: CheckResult }) {
   return <Minus aria-label="Not applicable" className="h-4 w-4 shrink-0 text-slate-400" strokeWidth={3} />;
 }
 
-/** A check: its own icon, the short name, and the result mark at the end. */
+/** Short names with a tick, cross or dash. */
 function Ticks({ items }: { items: { id: string; result: CheckResult; label: string }[] }) {
   return (
     <ul className="space-y-1 text-[13px]">
-      {items.map((c) => {
-        const I = CHECK_ICON[c.id] ?? ClipboardList;
-        const bad = c.result === "ISSUE";
-        return (
-          <li key={c.id} className="flex items-center gap-2">
-            <I className="h-4 w-4 shrink-0" style={{ color: bad ? CORAL : c.result === "NA" ? "#CBD5E1" : "#94A3B8" }} />
-            <span className={`min-w-0 flex-1 ${bad ? "font-bold" : c.result === "NA" ? "text-slate-400" : "text-slate-700"}`} style={bad ? { color: CORAL } : undefined}>
-              {c.label}
-            </span>
-            <Mark result={c.result} />
-          </li>
-        );
-      })}
+      {items.map((c) => (
+        <li key={c.id} className="flex items-center gap-2">
+          <Mark result={c.result} />
+          <span className={c.result === "ISSUE" ? "font-bold" : c.result === "NA" ? "text-slate-400" : "text-slate-700"} style={c.result === "ISSUE" ? { color: CORAL } : undefined}>
+            {c.label}
+          </span>
+        </li>
+      ))}
     </ul>
   );
 }
