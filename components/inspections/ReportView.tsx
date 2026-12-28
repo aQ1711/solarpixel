@@ -112,6 +112,8 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
   ];
   // In the PDF the first three sit on one row and the longer ones share the next, so no chip is left alone.
   const secondRow = Math.max(facts.length - 3, 1);
+  // One point per line; any leading bullet or asterisk the inspector typed is dropped.
+  const noteLines = (data.notes ?? "").split(/\r?\n/).map((l) => l.replace(/^\s*[*\u2022-]\s*/, "").trim()).filter(Boolean);
   const note = data.overallStatus ? NOTE_STYLE[data.overallStatus] : NOTE_STYLE.MINOR;
 
   return (
@@ -217,10 +219,30 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
               </dl>
 
               {data.notes && (
-                <p className={`mt-4 rounded-lg border px-3.5 py-2.5 text-sm leading-relaxed text-slate-800 ${EXACT} ${KEEP}`} style={{ background: note.bg, borderColor: note.border }}>
-                  <span className="font-extrabold">Inspector note: </span>
-                  {data.notes}
-                </p>
+                <div className={`mt-4 rounded-lg border px-3.5 py-2.5 text-sm leading-relaxed text-slate-800 ${EXACT} ${KEEP}`} style={{ background: note.bg, borderColor: note.border }}>
+                  {noteLines.length > 1 ? (
+                    <>
+                      <p className="font-extrabold">Inspector note</p>
+                      <ul className="mt-1 space-y-1">
+                        {noteLines.map((line, i) => {
+                          // "Label: text" gets a bold label so each point can be scanned.
+                          const m = /^([^:]{2,24}):\s+(.+)$/.exec(line);
+                          return (
+                            <li key={i} className="flex gap-2">
+                              <span aria-hidden className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />
+                              <span>{m ? <><span className="font-bold">{m[1]}: </span>{m[2].charAt(0).toUpperCase() + m[2].slice(1)}</> : line}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </>
+                  ) : (
+                    <p>
+                      <span className="font-extrabold">Inspector note: </span>
+                      {data.notes}
+                    </p>
+                  )}
+                </div>
               )}
 
               {/* Findings */}
