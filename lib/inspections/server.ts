@@ -318,3 +318,76 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
   });
   if (res.count === 0) throw new InspectionError("This inspection has already been submitted.", 409);
 }
+
+// ---- Super Admin edit ----
+
+const unitFieldsSchema = z.object({ label: short, model: short, serial: short, outputKw: short, checks: z.array(unitCheckSchema) });
+const batteryFieldsSchema = z.object({ label: short, model: short, capacityKwh: short, voltageV: short, socPercent: short, tempC: short, checks: z.array(unitCheckSchema) });
+
+/** Everything a Super Admin may correct. Ticket details apply to any ticket; the rest only to a submitted one. */
+export const updateInspectionSchema = createInspectionSchema.partial().extend({
+  checklist: z.array(unitCheckSchema).optional(),
+  inverters: z.array(unitFieldsSchema).min(1, "Keep at least one inverter").max(12).optional(),
+  batteries: z.array(batteryFieldsSchema).max(24).optional(),
+  readings: z.partialRecord(z.enum(READING_KEYS), z.string().trim().max(40)).optional(),
+  inspectorName: z.string().trim().min(2, "Enter the inspector name").max(80).optional(),
+  notes: z.string().trim().max(2000).optional(),
+  /** Photo URLs to take off the report (the files stay in storage). */
+  removeMedia: z.array(z.string()).max(80).optional(),
+});
+
+export async function updateInspection(id: string, input: z.infer<typeof updateInspectionSchema>): Promise<InspectionDTO> {
+  const db = await getDb();
+  const existing = await db.inspection.findUnique({ where: { id } });
+  if (!existing) throw new InspectionError("Inspection not found.", 404);
+  const completed = existing.status === "COMPLETED";
+  const reportFields = [input.checklist, input.inverters, input.batteries, input.readings, input.inspectorName, input.notes, input.removeMedia];
+  if (!completed && reportFields.some((f) => f !== undefined)) throw new InspectionError("This ticket has not been submitted yet, so only its details can be edited.");
+
+  const data: Prisma.InspectionUpdateInput = {};
+  if (input.customerName !== undefined) data.customerName = input.customerName;
+  if (input.siteAddress !== undefined) data.siteAddress = input.siteAddress;
+  if (input.systemSizeKw !== undefined) data.systemSizeKw = input.systemSizeKw;
+  if (input.inverterModel !== undefined) data.inverterModel = input.inverterModel;
+  if (input.scheduledDate !== undefined) data.scheduledDate = new Date(input.scheduledDate);
+  if (input.installerName !== undefined) data.installerName = input.installerName || null;
+  if (input.panelBrand !== undefined) data.panelBrand = input.panelBrand || null;
+  if ("panelWattageW" in input) data.panelWattageW = input.panelWattageW ?? null;
+  if ("panelCount" in input) data.panelCount = input.panelCount ?? null;
+
+  if (completed) {
+    const current = baseDTO(existing);
+    let checklist = current.checklist ?? [];
+    if (input.checklist) {
+      if (input.checklist.map((c) => c.id).sort().join() !== CHECKLIST_ITEMS.map((c) => c.id).sort().join()) throw new InspectionError("The checklist does not match. Reload and try again.");
+      checklist = CHECKLIST_ITEMS.map((def) => {
+        const e = input.checklist!.find((c) => c.id === def.id)!;
+        return { id: def.id, label: def.label, result: e.result, remark: e.remark };
+      });
+      data.checklist = checklist as unknown as Prisma.InputJsonValue;
+    }
+    const fix = <T extends { checks: { id: string; result: "OK" | "ISSUE" | "NA"; remark: string }[] }>(u: T, defs: readonly { id: string }[], name: string): T => {
+      if (u.checks.map((c) => c.id).sort().join() !== defs.map((d) => d.id).sort().join()) throw new InspectionError(`Answer every check for ${name}.`);
+      return { ...u, checks: defs.map((d) => u.checks.find((c) => c.id === d.id)!) };
+    };
+    const inverters = input.inverters ? input.inverters.map((u, i) => ({ ...fix(u, INVERTER_CHECKS, `inverter ${i + 1}`), label: u.label || `Inverter ${i + 1}` })) : current.inverters ?? [];
+    const batteries = input.batteries ? input.batteries.map((u, i) => ({ ...fix(u, BATTERY_CHECKS, `battery ${i + 1}`), label: u.label || `Battery ${i + 1}` })) : current.batteries ?? [];
+    if (input.inverters) data.inverters = inverters as unknown as Prisma.InputJsonValue;
+    if (input.batteries) data.batteries = batteries as unknown as Prisma.InputJsonValue;
+    const readings = (input.readings ?? current.readings ?? {}) as Partial<Readings>;
+    if (input.readings) data.readings = readings as unknown as Prisma.InputJsonValue;
+    if (input.inspectorName !== undefined) data.inspectorName = input.inspectorName;
+    if (input.notes !== undefined) data.notes = input.notes || null;
+    if (input.removeMedia?.length) {
+      const drop = new Set(input.removeMedia);
+      data.media = (current.media ?? []).filter((m) => !drop.has(m.url)) as unknown as Prisma.InputJsonValue;
+    }
+    // Score and status follow whatever the results now say.
+    const sc = scoreInspection({ checklist, inverters, batteries, readings });
+    data.rating = sc.stars;
+    data.overallStatus = sc.status;
+  }
+
+  const row = await db.inspection.update({ where: { id }, data });
+  return toDTO(row);
+}

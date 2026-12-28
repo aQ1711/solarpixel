@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
-import { ArrowLeft, Check, Download, ImageIcon, Link2, Loader2, MessageCircle } from "lucide-react";
+import { ArrowLeft, Check, Download, Pencil, ImageIcon, Link2, Loader2, MessageCircle } from "lucide-react";
 import { useAdminAuth } from "@/components/admin/AdminAuthContext";
+import { EditPanel } from "./EditPanel";
 import { ReportView } from "@/components/inspections/ReportView";
 import { internalFetch, type ApiJson } from "@/lib/internal/access";
 import { scoreInspection } from "@/lib/inspections/scoring";
@@ -15,6 +16,7 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
   const [data, setData] = useState<InspectionDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,8 +44,17 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
     );
   if (data.status !== "COMPLETED" || !data.checklist)
     return (
-      <div className="p-6 text-sm text-stone-700">
-        Not submitted yet. <Link href="/admin/inspections" className="underline">Back to inspections</Link>
+      <div className="mx-auto max-w-3xl p-4 sm:p-6">
+        <p className="mb-3 text-sm text-stone-700">
+          Not submitted yet. <Link href="/admin/inspections" className="underline">Back to inspections</Link>
+        </p>
+        <EditPanel
+          data={data}
+          onClose={() => undefined}
+          onSaved={(d) => {
+            setData(d);
+          }}
+        />
       </div>
     );
 
@@ -67,9 +78,14 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
         <Link href="/admin/inspections" className="flex items-center gap-1.5 text-sm text-stone-600 hover:text-stone-900">
           <ArrowLeft className="h-4 w-4" /> All inspections
         </Link>
+        <div className="flex gap-2">
+        <button type="button" onClick={() => setEditing((v) => !v)} className="flex h-10 items-center gap-2 rounded-lg border border-stone-300 bg-white px-4 text-sm font-medium text-stone-700 hover:bg-stone-50">
+          <Pencil className="h-4 w-4" /> {editing ? "Close editor" : "Edit"}
+        </button>
         <button type="button" onClick={() => window.print()} className="flex h-10 items-center gap-2 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white hover:bg-violet-800">
           <Download className="h-4 w-4" /> Download PDF
         </button>
+        </div>
       </div>
       <div className="mb-3 flex flex-wrap gap-2 rounded-xl border border-stone-200 bg-white p-3 print:hidden">
         <p className="w-full text-xs font-medium text-stone-600">Share</p>
@@ -86,6 +102,16 @@ export default function InspectionReportPage({ params }: { params: Promise<{ id:
           Preview customer page
         </a>
       </div>
+      {editing && (
+        <EditPanel
+          data={data}
+          onClose={() => setEditing(false)}
+          onSaved={(d) => {
+            setData(d);
+            setEditing(false);
+          }}
+        />
+      )}
       <ReportView data={data} />
     </div>
   );

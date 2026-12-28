@@ -4,6 +4,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { GalleryImage, GalleryProvider, PhotoMosaic, type GalleryPhoto } from "@/components/inspections/Gallery";
 import {
   EVIDENCE_GROUPS,
+  IMPACT,
   OVERALL_STATUS_LABEL,
   BATTERY_CHECKS,
   INVERTER_CHECKS,
@@ -86,6 +87,9 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
   EVIDENCE_GROUPS.forEach((g) => photosAt(g.point).forEach((m) => add(m.url, g.label)));
   photosAt("legacy").forEach((m) => add(m.url, m.caption || "Defect"));
 
+  // Photos already printed under a finding are not repeated in the PDF photo grid.
+  const underFindings = new Set(defects.flatMap((d) => photosAt(d.key).map((m) => m.url)));
+  const extraPhotos = gallery.filter((p) => !underFindings.has(p.url));
   const readings = data.readings ?? {};
   const recorded = READING_FIELDS.filter((f) => readings[f.key]);
   const inspectedOn = fmtDate(data.completedAt ?? data.scheduledDate);
@@ -219,31 +223,36 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                     <Check className="h-5 w-5" /> No defects found
                   </p>
                 ) : (
-                  <ol className="divide-y divide-slate-200 rounded-lg border border-slate-200">
-                    {defects.map((d, i) => (
-                      <li key={d.key} className={`grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:grid-cols-[auto_1fr_auto] print:grid-cols-[auto_1fr_auto] ${KEEP}`}>
-                        <span className="w-4 text-right font-mono text-sm font-bold" style={{ color: CORAL }}>
-                          {i + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold leading-snug">
-                            {d.group !== "Site" && <span className="font-medium text-slate-500">{d.group}: </span>}
-                            {d.label}
-                            <span className="ml-2 align-middle text-[10px] font-extrabold uppercase tracking-wider" style={{ color: PRIORITY_COLOUR[d.priority] }}>
-                              {PRIORITY_LABEL[d.priority]}
+                  <ol className="space-y-3">
+                    {defects.map((d, i) => {
+                      const shots = photosAt(d.key);
+                      const impact = IMPACT[d.key.split(":")[1]];
+                      return (
+                        <li key={d.key} className={`overflow-hidden rounded-lg border ${KEEP}`} style={{ borderColor: PRIORITY_COLOUR[d.priority] + "66" }}>
+                          <div className={`flex items-start gap-3 px-3.5 py-3 ${EXACT}`} style={{ background: PRIORITY_COLOUR[d.priority] + "12" }}>
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold text-white" style={{ background: PRIORITY_COLOUR[d.priority] }}>
+                              {i + 1}
                             </span>
-                          </p>
-                          {d.remark && <p className="text-[13px] text-slate-700">{d.remark}</p>}
-                        </div>
-                        {photosAt(d.key).length > 0 && (
-                          <div className="col-span-2 flex gap-1.5 pl-7 sm:col-span-1 sm:pl-0 print:col-span-1 print:pl-0">
-                            {photosAt(d.key).map((m, j) => (
-                              <GalleryImage key={m.url + j} url={m.url} alt={defectName(d)} className="h-12 w-16 object-cover" />
-                            ))}
+                            <div className="min-w-0 flex-1">
+                              <p className="flex flex-wrap items-center gap-x-2 text-[10px] font-extrabold uppercase tracking-wider" style={{ color: PRIORITY_COLOUR[d.priority] }}>
+                                <span>{PRIORITY_LABEL[d.priority]}</span>
+                                {d.group !== "Site" && <span className="text-slate-500">{d.group}</span>}
+                              </p>
+                              <p className="text-[15px] font-bold leading-snug">{d.label}</p>
+                              {d.remark && <p className="mt-1 text-sm text-slate-800">{d.remark}</p>}
+                              {impact && <p className="mt-1 text-[13px] text-slate-600">{impact}</p>}
+                            </div>
                           </div>
-                        )}
-                      </li>
-                    ))}
+                          {shots.length > 0 && (
+                            <div className={`grid gap-2 p-3 ${shots.length === 1 ? "grid-cols-1 sm:max-w-md print:max-w-[95mm]" : "grid-cols-2 md:grid-cols-3"} ${shots.length <= 2 ? "print:grid-cols-2" : "print:grid-cols-3"}`}>
+                              {shots.map((m, j) => (
+                                <GalleryImage key={m.url + j} url={m.url} alt={defectName(d)} className="aspect-[4/3] w-full object-cover" />
+                              ))}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ol>
                 )}
               </Section>
@@ -292,10 +301,10 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
               </div>
 
               {/* The PDF cannot open a viewer, so it gets every photo in a plain grid */}
-              {gallery.length > 0 && (
+              {extraPhotos.length > 0 && (
                 <Section label="Photos" className="hidden print:block">
                   <div className="grid grid-cols-4 gap-2">
-                    {gallery.map((p) => (
+                    {extraPhotos.map((p) => (
                       <figure key={p.url} className="print:break-inside-avoid">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={p.url} alt={p.caption} className="aspect-[4/3] w-full rounded-md border border-slate-200 object-cover" />
