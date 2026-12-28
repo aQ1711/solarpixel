@@ -25,6 +25,25 @@ export const CHECKLIST_ITEMS = [
 export const PHOTO_REQUIRED_ITEMS: readonly string[] = ["earthing", "dbBox", "lightningArrestor"];
 
 /** Short names for the photo prompts on the field form. */
+/** Plain-language reason a failed check matters, shown to the customer under each issue in the report. */
+export const IMPACT: Record<string, string> = {
+  panels: "Dirty, cracked or shaded panels produce less power and can overheat.",
+  frame: "A loose frame can shift in wind and damage the panels or the roof.",
+  orientation: "Panels facing the wrong way or tilted badly lose daily output.",
+  waterproofing: "Gaps let water in, which causes leaks and electrical faults.",
+  wiring: "Poor wiring can overheat and is a fire risk.",
+  connectors: "A loose or damaged connector can arc and burn.",
+  labels: "Missing labels make repairs slower and less safe for technicians.",
+  dbBox: "A faulty distribution box can cause shocks, trips or fire.",
+  earthing: "Without good earthing, a fault can put current into the metal frame and lightning damage is more likely.",
+  lightningArrestor: "Without a working arrestor, a lightning strike can destroy the inverter and panels.",
+  mount: "A badly placed inverter overheats and shuts down early.",
+  screen: "An error on the inverter screen means it is faulting or not producing properly.",
+  terminals: "Loose or corroded terminals overheat and can start a fire.",
+  operation: "The battery is not charging or discharging as it should, so backup power is unreliable.",
+  condition: "Swelling, leaks or heat in a battery is a safety risk.",
+};
+
 export const PHOTO_PROMPT: Record<string, string> = {
   earthing: "Earth pit and connection, with the earth meter reading",
   dbBox: "Open DB box showing breakers and wiring",
