@@ -1,4 +1,4 @@
-import { Check, Minus, Star, X } from "lucide-react";
+import { Check, Minus, X } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import {
   EVIDENCE_GROUPS,
@@ -133,11 +133,6 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                   <p className="mt-2 text-base font-bold" style={{ color: tone }}>
                     {data.overallStatus ? OVERALL_STATUS_LABEL[data.overallStatus] : score.grade}
                   </p>
-                  <div className="mt-1 flex md:justify-end print:justify-end" aria-label={`${data.rating} out of 5 stars`}>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <Star key={n} className={`h-4 w-4 ${n <= (data.rating ?? 0) ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
-                    ))}
-                  </div>
                 </div>
               </div>
 
