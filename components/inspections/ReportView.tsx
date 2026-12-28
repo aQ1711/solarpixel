@@ -105,22 +105,28 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
   };
   const facts: { label: string; value: string; icon: LucideIcon }[] = [
     { label: "System", value: `${data.systemSizeKw} kW`, icon: SunMedium },
-    ...(panels ? [{ label: "Panels", value: panels, icon: Grid2x2 }] : []),
     { label: "Inverters", value: String(inverters.length || 1), icon: AudioWaveform },
     { label: "Batteries", value: batteries.length ? String(batteries.length) : "None", icon: BatteryFull },
+    ...(panels ? [{ label: "Panels", value: panels, icon: Grid2x2 }] : []),
     ...(data.installerName ? [{ label: "Installer", value: data.installerName, icon: Wrench }] : []),
   ];
+  // In the PDF the first three sit on one row and the longer ones share the next, so no chip is left alone.
+  const secondRow = Math.max(facts.length - 3, 1);
   const note = data.overallStatus ? NOTE_STYLE[data.overallStatus] : NOTE_STYLE.MINOR;
 
   return (
     <GalleryProvider photos={gallery}>
       {/* Zero page margin is what stops the browser adding its own header and footer to the PDF. */}
       <style>{"@media print { @page { size: A4; margin: 0; } }"}</style>
-      <div className="print:table print:w-full">
-        <div aria-hidden className="hidden print:table-header-group">
-          <div className="h-[10mm]" />
-        </div>
-        <div className="print:table-row-group">
+      <table role="presentation" className="block w-full border-collapse print:table">
+        <thead aria-hidden className="hidden print:table-header-group">
+          <tr>
+            <td className="h-[10mm] p-0" />
+          </tr>
+        </thead>
+        <tbody role="presentation" className="block print:table-row-group">
+          <tr role="presentation" className="block print:table-row">
+            <td role="presentation" className="block p-0 print:table-cell">
           <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-sm print:mx-[12mm] print:overflow-visible print:rounded-none print:border-0 print:shadow-none">
             {/* Centered logo watermark, under the content, repeated on every printed page. */}
             <div
@@ -198,13 +204,13 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
               </div>
 
               {/* Facts */}
-              <dl className="mt-4 flex flex-wrap gap-2">
-                {facts.map((f) => (
-                  <div key={f.label} className={`flex min-w-0 flex-auto items-center gap-2 rounded-lg bg-slate-100 px-3 py-1.5 ${EXACT}`}>
+              <dl className="mt-4 flex flex-wrap gap-2 print:grid print:grid-cols-6">
+                {facts.map((f, i) => (
+                  <div key={f.label} className={`flex min-w-0 flex-auto items-center gap-2 rounded-lg bg-slate-100 px-3 py-1.5 ${i < 3 ? "print:col-span-2" : secondRow === 1 ? "print:col-span-6" : "print:col-span-3"} ${EXACT}`}>
                     <f.icon className="h-4 w-4 shrink-0" style={{ color: NAVY }} />
                     <div className="min-w-0 leading-tight">
                       <dt className="text-[10px] text-slate-500">{f.label}</dt>
-                      <dd className="whitespace-nowrap text-[13px] font-bold">{f.value}</dd>
+                      <dd className="text-[13px] font-bold">{f.value}</dd>
                     </div>
                   </div>
                 ))}
@@ -245,7 +251,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                             </div>
                           </div>
                           {shots.length > 0 && (
-                            <div className={`grid gap-2 p-3 ${shots.length === 1 ? "grid-cols-1 sm:max-w-md print:max-w-[95mm]" : "grid-cols-2 md:grid-cols-3"} ${shots.length <= 2 ? "print:grid-cols-2" : "print:grid-cols-3"}`}>
+                            <div className={`grid gap-2 p-3 ${shots.length === 1 ? "grid-cols-1 sm:max-w-md print:max-w-none" : "grid-cols-2 md:grid-cols-3"} print:grid-cols-4`}>
                               {shots.map((m, j) => (
                                 <GalleryImage key={m.url + j} url={m.url} alt={defectName(d)} className="aspect-[4/3] w-full object-cover" />
                               ))}
@@ -282,7 +288,7 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
 
               {/* Site checks run across the page in rows, so nothing is left as empty column space */}
               <Section label="Site checks" className={KEEP}>
-                <Ticks className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3 md:grid-cols-5 print:grid-cols-5" items={checklist.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? c.id }))} />
+                <Ticks className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3 md:grid-cols-5 print:grid-cols-4" items={checklist.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? c.id }))} />
               </Section>
 
               <div className={`grid gap-x-8 ${recorded.length > 0 ? "md:grid-cols-[2fr_1fr] print:grid-cols-[2fr_1fr]" : ""} ${KEEP}`}>
@@ -290,13 +296,15 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                   <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 print:grid-cols-3">
                     {inverters.map((u, i) => (
                       <div key={`i${i}`} className="min-w-0">
-                        <p className="mb-1 text-[13px] font-bold leading-snug">{`${u.label}${u.model ? ` ${u.model}` : ""}`}</p>
+                        <p className="text-[13px] font-bold leading-snug">{u.label}</p>
+                        <p className="mb-1 min-h-[14px] truncate text-[11px] text-slate-500">{u.model}</p>
                         <Ticks items={u.checks.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? INVERTER_CHECKS.find((d) => d.id === c.id)?.label ?? c.id }))} />
                       </div>
                     ))}
                     {batteries.map((u, i) => (
                       <div key={`b${i}`} className="min-w-0">
-                        <p className="mb-1 text-[13px] font-bold leading-snug">{`${u.label}${u.model ? ` ${u.model}` : ""}`}</p>
+                        <p className="text-[13px] font-bold leading-snug">{u.label}</p>
+                        <p className="mb-1 min-h-[14px] truncate text-[11px] text-slate-500">{u.model}</p>
                         <Ticks items={u.checks.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? BATTERY_CHECKS.find((d) => d.id === c.id)?.label ?? c.id }))} />
                       </div>
                     ))}
@@ -356,11 +364,15 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
               </div>
             </div>
           </div>
-        </div>
-        <div aria-hidden className="hidden print:table-footer-group">
-          <div className="h-[16mm]" />
-        </div>
-      </div>
+            </td>
+          </tr>
+        </tbody>
+        <tfoot aria-hidden className="hidden print:table-footer-group">
+          <tr>
+            <td className="h-[16mm] p-0" />
+          </tr>
+        </tfoot>
+      </table>
       <div className="fixed inset-x-0 bottom-0 hidden items-center justify-between px-[12mm] pb-[6mm] text-[10px] text-slate-500 print:flex">
         <span>Solar Pixel (Pvt) Ltd.</span>
         <span>{data.ticketCode}</span>
