@@ -248,31 +248,28 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                 )}
               </Section>
 
-              {/* Checks, equipment and readings in three columns */}
-              <div className={`grid gap-x-6 md:grid-cols-3 print:grid-cols-3 ${KEEP}`}>
-                <Section label="Site checks">
-                  <Ticks items={checklist.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? c.id }))} />
-                </Section>
+              {/* Site checks run across the page in rows, so nothing is left as empty column space */}
+              <Section label="Site checks" className={KEEP}>
+                <Ticks className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3 md:grid-cols-5 print:grid-cols-5" items={checklist.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? c.id }))} />
+              </Section>
 
+              <div className={`grid gap-x-8 ${recorded.length > 0 ? "md:grid-cols-[2fr_1fr] print:grid-cols-[2fr_1fr]" : ""} ${KEEP}`}>
                 <Section label="Equipment">
-                  <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 print:grid-cols-3">
                     {inverters.map((u, i) => (
-                      <div key={`i${i}`}>
+                      <div key={`i${i}`} className="min-w-0">
                         <p className="mb-1 text-[13px] font-bold leading-snug">{`${u.label}${u.model ? ` ${u.model}` : ""}`}</p>
                         <Ticks items={u.checks.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? INVERTER_CHECKS.find((d) => d.id === c.id)?.label ?? c.id }))} />
                       </div>
                     ))}
-                    {batteries.length === 0 ? (
-                      <p className="text-[13px] text-slate-500">No battery installed</p>
-                    ) : (
-                      batteries.map((u, i) => (
-                        <div key={`b${i}`}>
-                          <p className="mb-1 text-[13px] font-bold leading-snug">{`${u.label}${u.model ? ` ${u.model}` : ""}`}</p>
-                          <Ticks items={u.checks.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? BATTERY_CHECKS.find((d) => d.id === c.id)?.label ?? c.id }))} />
-                        </div>
-                      ))
-                    )}
+                    {batteries.map((u, i) => (
+                      <div key={`b${i}`} className="min-w-0">
+                        <p className="mb-1 text-[13px] font-bold leading-snug">{`${u.label}${u.model ? ` ${u.model}` : ""}`}</p>
+                        <Ticks items={u.checks.map((c) => ({ id: c.id, result: c.result, label: SHORT_LABEL[c.id] ?? BATTERY_CHECKS.find((d) => d.id === c.id)?.label ?? c.id }))} />
+                      </div>
+                    ))}
                   </div>
+                  {batteries.length === 0 && <p className="mt-2 text-[13px] text-slate-500">No battery installed</p>}
                 </Section>
 
                 {recorded.length > 0 && (
@@ -371,9 +368,9 @@ function Mark({ result }: { result: CheckResult }) {
 }
 
 /** Short names with a tick, cross or dash. */
-function Ticks({ items }: { items: { id: string; result: CheckResult; label: string }[] }) {
+function Ticks({ items, className = "space-y-1" }: { items: { id: string; result: CheckResult; label: string }[]; className?: string }) {
   return (
-    <ul className="space-y-1 text-[13px]">
+    <ul className={`text-[13px] ${className}`}>
       {items.map((c) => (
         <li key={c.id} className="flex items-center gap-2">
           <Mark result={c.result} />
