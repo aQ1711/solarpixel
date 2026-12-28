@@ -16,6 +16,11 @@ export const CHECKLIST_ITEMS = [
   { id: "dbBox", priority: "HIGH", label: "AC/DC breakers, SPD, and switches fitted properly in DB box" },
   { id: "earthing", priority: "HIGH", label: "Earthing wire connected to frame, inverter, and earth pit" },
   { id: "lightningArrestor", priority: "MEDIUM", label: "Lightning arrestor fitted and connected to earth" },
+  // Design and quality: judgement calls an experienced inspector makes on site.
+  { id: "phaseDesign", priority: "HIGH", label: "Phase setup suits the load (3 phase load not forced onto single phase, load balanced)" },
+  { id: "wiringQuality", priority: "HIGH", label: "Cables are good quality and correctly sized (no cheap or undersized cable)" },
+  { id: "inverterQuality", priority: "MEDIUM", label: "Inverters are genuine, good quality units (no cheap or unreliable brands)" },
+  { id: "environment", priority: "MEDIUM", label: "Equipment area is clean, dry and ventilated" },
 ] as const;
 
 /**
@@ -42,6 +47,11 @@ export const IMPACT: Record<string, string> = {
   terminals: "Loose or corroded terminals overheat and can start a fire.",
   operation: "The battery is not charging or discharging as it should, so backup power is unreliable.",
   condition: "Swelling, leaks or heat in a battery is a safety risk.",
+  dcac: "Panels far larger than the inverters waste power on sunny days and keep the inverters at their limit, which shortens their life.",
+  phaseDesign: "A 3 phase load fed from one phase, or split unevenly, overloads that phase and risks tripping and equipment damage.",
+  wiringQuality: "Cheap or undersized cable wastes energy as heat and is a fire risk.",
+  inverterQuality: "Low quality inverters fail early, perform poorly and may not protect the system properly.",
+  environment: "Dust and heat shorten the life of inverters and batteries.",
 };
 
 export const PHOTO_PROMPT: Record<string, string> = {
@@ -64,6 +74,11 @@ export const SHORT_LABEL: Record<string, string> = {
   dbBox: "DB box",
   earthing: "Earthing",
   lightningArrestor: "Lightning arrestor",
+  phaseDesign: "Phase setup",
+  wiringQuality: "Cable quality",
+  inverterQuality: "Inverter quality",
+  environment: "Equipment area",
+  dcac: "Panel to inverter size",
   mount: "Mounting",
   screen: "Screen",
   terminals: "Terminals",
@@ -119,6 +134,8 @@ export interface InverterUnit {
   label: string;
   model: string;
   serial: string;
+  /** Rated size from the nameplate, in kW. Older reports do not have it. */
+  ratedKw?: string;
   outputKw: string;
   checks: UnitCheck[];
 }

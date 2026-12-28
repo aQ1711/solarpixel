@@ -29,6 +29,7 @@ interface InverterState {
   key: number;
   model: string;
   serial: string;
+  ratedKw: string;
   outputKw: string;
   checks: UnitAnswers;
 }
@@ -197,7 +198,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
   );
   const unitKey = useRef(1);
   const [inverters, setInverters] = useState<InverterState[]>(() => [
-    { key: 0, model: visit.inverterModel, serial: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) },
+    { key: 0, model: visit.inverterModel, serial: "", ratedKw: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) },
   ]);
   const [batteryMode, setBatteryMode] = useState<"none" | "yes" | null>(null);
   const [batteries, setBatteries] = useState<BatteryState[]>([]);
@@ -391,6 +392,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
             label: `Inverter ${i + 1}`,
             model: u.model,
             serial: u.serial,
+            ratedKw: u.ratedKw,
             outputKw: u.outputKw,
             checks: INVERTER_CHECKS.map((c) => ({ id: c.id, result: u.checks[c.id].result, remark: u.checks[c.id].remark })),
           })),
@@ -529,8 +531,9 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
             <TextField label="Model" value={u.model} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, model: v } : x)))} />
             <div className="grid grid-cols-2 gap-3">
               <TextField label="Serial number" value={u.serial} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, serial: v } : x)))} />
-              <TextField label="Output now (kW)" inputMode="decimal" value={u.outputKw} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, outputKw: v } : x)))} />
+              <TextField label="Rated size (kW)" inputMode="decimal" value={u.ratedKw} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, ratedKw: v } : x)))} />
             </div>
+            <TextField label="Output now (kW)" inputMode="decimal" value={u.outputKw} onChange={(v) => setInverters((l) => l.map((x) => (x.key === u.key ? { ...x, outputKw: v } : x)))} />
             {INVERTER_CHECKS.map((c) => (
               <UnitCheckRow
                 key={c.id}
@@ -548,7 +551,7 @@ function FieldForm({ visit }: { visit: PublicInspectionDTO }) {
         ))}
         <button
           type="button"
-          onClick={() => setInverters((l) => [...l, { key: (unitKey.current += 1), model: "", serial: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) }])}
+          onClick={() => setInverters((l) => [...l, { key: (unitKey.current += 1), model: "", serial: "", ratedKw: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) }])}
           className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 text-[15px] font-medium text-slate-700 active:bg-slate-50"
         >
           <Plus className="h-5 w-5" /> Add another inverter

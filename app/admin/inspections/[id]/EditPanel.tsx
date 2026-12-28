@@ -83,7 +83,7 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
   const [checklist, setChecklist] = useState<UnitCheck[]>(() =>
     CHECKLIST_ITEMS.map((d) => {
       const e = data.checklist?.find((c) => c.id === d.id);
-      return { id: d.id, result: e?.result ?? "OK", remark: e?.remark ?? "" };
+      return { id: d.id, result: e?.result ?? "NA", remark: e?.remark ?? "" };
     }),
   );
   const [inverters, setInverters] = useState<InverterUnit[]>(data.inverters ?? []);
@@ -103,7 +103,7 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
   // Photos are tied to a unit by its position, so only the last unit can be removed (its photos go with it).
   const dropUnitPhotos = (prefix: string) =>
     setRemoved((r) => [...r, ...(data.media ?? []).filter((m) => m.point?.startsWith(prefix) && !r.includes(m.url)).map((m) => m.url)]);
-  const addInverter = () => setInverters([...inverters, { label: `Inverter ${inverters.length + 1}`, model: "", serial: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) }]);
+  const addInverter = () => setInverters([...inverters, { label: `Inverter ${inverters.length + 1}`, model: "", serial: "", ratedKw: "", outputKw: "", checks: blankChecks(INVERTER_CHECKS) }]);
   const addBattery = () => setBatteries([...batteries, { label: `Battery ${batteries.length + 1}`, model: "", capacityKwh: "", voltageV: "", socPercent: "", tempC: "", checks: blankChecks(BATTERY_CHECKS) }]);
   const removeLastInverter = () => {
     dropUnitPhotos(`inv${inverters.length - 1}:`);
@@ -185,6 +185,7 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
               <div className="mb-1 grid gap-2 sm:grid-cols-2">
                 <input className={field} placeholder="Model" value={u.model} onChange={(e) => setInverters(inverters.map((x, i) => (i === ui ? { ...x, model: e.target.value } : x)))} />
                 <input className={field} placeholder="Serial" value={u.serial} onChange={(e) => setInverters(inverters.map((x, i) => (i === ui ? { ...x, serial: e.target.value } : x)))} />
+                <input className={field} inputMode="decimal" placeholder="Rated size (kW)" value={u.ratedKw ?? ""} onChange={(e) => setInverters(inverters.map((x, i) => (i === ui ? { ...x, ratedKw: e.target.value } : x)))} />
               </div>
               {INVERTER_CHECKS.map((d) => (
                 <CheckRow key={d.id} label={SHORT_LABEL[d.id] ?? d.label} check={u.checks.find((c) => c.id === d.id)!} onChange={(n) => setUnitCheck(inverters, setInverters, ui, n)} />
