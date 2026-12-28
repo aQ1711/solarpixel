@@ -25,11 +25,12 @@ import {
 } from "@/lib/inspections/checklist";
 
 export const CATEGORY_WEIGHTS = {
-  panels: 25, // panels, frame, orientation, waterproofing
-  electrical: 20, // wiring, connectors, labels, DB box, AC voltage
-  earthing: 20, // earthing connection + earth resistance
-  inverters: 20, // every inverter unit
-  battery: 15, // every battery unit (left out when there is no battery)
+  panels: 20, // panels, frame, orientation, waterproofing
+  electrical: 15, // wiring, connectors, labels, DB box, AC voltage
+  earthing: 15, // earthing connection + earth resistance
+  inverters: 15, // every inverter unit
+  battery: 10, // every battery unit (left out when there is no battery)
+  design: 25, // panel to inverter sizing, phase setup, cable and inverter quality, equipment area
 } as const;
 export type CategoryId = keyof typeof CATEGORY_WEIGHTS;
 
@@ -39,7 +40,13 @@ export const CATEGORY_LABEL: Record<CategoryId, string> = {
   earthing: "Earthing",
   inverters: "Inverters",
   battery: "Batteries",
+  design: "System design",
 };
+
+// Panel (DC) size divided by inverter (AC) size. Up to OK is normal; up to HIGH is
+// an overload worth fixing; above that is a poor design and counts as a high-priority failure.
+export const DCAC_OK_MAX = 1.3;
+export const DCAC_MEDIUM_MAX = 1.5;
 
 // Earth resistance (ohms): at or below GOOD is full marks, up to MARGINAL is half, above is a fail.
 export const EARTH_GOOD_MAX_OHM = 5;
@@ -124,8 +131,19 @@ export function earthStatus(ohms: number | null): EarthStatus {
   return "POOR";
 }
 
+/** What the sizing check needs on top of the answers. All optional: without them the check is skipped. */
+type DesignInputs = Partial<Pick<InspectionDTO, "panelCount" | "panelWattageW" | "systemSizeKw">>;
+
+/** Panel kW and inverter kW, when both can be worked out. */
+export function sizing(d: Pick<InspectionDTO, "inverters"> & DesignInputs): { panelKw: number; inverterKw: number; ratio: number } | null {
+  const panelKw = d.panelCount && d.panelWattageW ? (d.panelCount * d.panelWattageW) / 1000 : d.systemSizeKw ?? null;
+  const inverterKw = (d.inverters ?? []).reduce((a, u) => a + (num(u.ratedKw) ?? 0), 0);
+  if (!panelKw || panelKw <= 0 || inverterKw <= 0) return null;
+  return { panelKw, inverterKw, ratio: panelKw / inverterKw };
+}
+
 /** Every answered item in the report, from the site checklist and each unit. */
-export function collectItems(d: Pick<InspectionDTO, "checklist" | "inverters" | "batteries">): ScoredItem[] {
+export function collectItems(d: Pick<InspectionDTO, "checklist" | "inverters" | "batteries"> & DesignInputs): ScoredItem[] {
   const out: ScoredItem[] = [];
   const categoryOf: Record<string, CategoryId> = {
     panels: "panels",
@@ -138,6 +156,10 @@ export function collectItems(d: Pick<InspectionDTO, "checklist" | "inverters" | 
     dbBox: "electrical",
     earthing: "earthing",
     lightningArrestor: "earthing",
+    phaseDesign: "design",
+    wiringQuality: "design",
+    inverterQuality: "design",
+    environment: "design",
   };
   for (const c of d.checklist ?? []) {
     const def = CHECKLIST_ITEMS.find((i) => i.id === c.id);
@@ -149,6 +171,19 @@ export function collectItems(d: Pick<InspectionDTO, "checklist" | "inverters" | 
       result: c.result,
       remark: c.remark,
       priority: def?.priority ?? "MEDIUM",
+    });
+  }
+  const size = sizing(d);
+  if (size) {
+    const over = size.ratio > DCAC_OK_MAX;
+    out.push({
+      key: "design:dcac",
+      category: "design",
+      group: "Site",
+      label: "Panel size is matched to the inverter size",
+      result: over ? "ISSUE" : "OK",
+      remark: over ? `${size.panelKw.toFixed(1)} kW of panels on ${size.inverterKw.toFixed(1)} kW of inverters (${size.ratio.toFixed(1)} to 1)` : "",
+      priority: size.ratio > DCAC_MEDIUM_MAX ? "HIGH" : "MEDIUM",
     });
   }
   (d.inverters ?? []).forEach((u, i) => {
@@ -168,15 +203,15 @@ export function collectItems(d: Pick<InspectionDTO, "checklist" | "inverters" | 
   return out;
 }
 
-export function scoreInspection(d: Pick<InspectionDTO, "checklist" | "inverters" | "batteries" | "readings">): InspectionScore {
+export function scoreInspection(d: Pick<InspectionDTO, "checklist" | "inverters" | "batteries" | "readings"> & DesignInputs): InspectionScore {
   const items = collectItems(d);
   const ohms = num(d.readings?.earthResistanceOhm);
   const acLN = num(d.readings?.acVoltageLN);
   const acVoltageOk = acLN === null ? null : acLN >= AC_VOLTAGE_MIN && acLN <= AC_VOLTAGE_MAX;
 
   // Per-category lists of 0..100 points.
-  const points: Record<CategoryId, number[]> = { panels: [], electrical: [], earthing: [], inverters: [], battery: [] };
-  const issues: Record<CategoryId, number> = { panels: 0, electrical: 0, earthing: 0, inverters: 0, battery: 0 };
+  const points: Record<CategoryId, number[]> = { panels: [], electrical: [], earthing: [], inverters: [], battery: [], design: [] };
+  const issues: Record<CategoryId, number> = { panels: 0, electrical: 0, earthing: 0, inverters: 0, battery: 0, design: 0 };
   for (const it of items) {
     if (it.result === "NA") continue;
     points[it.category].push(it.result === "OK" ? 100 : 0);

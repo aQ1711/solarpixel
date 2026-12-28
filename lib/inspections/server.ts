@@ -185,7 +185,7 @@ const short = z.string().trim().max(60).default("");
 
 const submitPayloadSchema = z.object({
   inverters: z
-    .array(z.object({ label: short, model: short, serial: short, outputKw: short, checks: z.array(unitCheckSchema) }))
+    .array(z.object({ label: short, model: short, serial: short, ratedKw: short, outputKw: short, checks: z.array(unitCheckSchema) }))
     .min(1, "Add at least one inverter")
     .max(12, "Too many inverters"),
   // Empty list = the team confirmed there is no battery.
@@ -296,11 +296,15 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
   if (!hasPhoto(VOLTAGE_PHOTO_POINT)) throw new InspectionError("Add a photo of the voltage reading.");
 
   // Conditional update so two phones submitting the same ticket can't both win.
+  const planned = await db.inspection.findUnique({ where: { id: existing.id }, select: { panelCount: true, panelWattageW: true, systemSizeKw: true } });
   const computed = scoreInspection({
     checklist,
     inverters,
     batteries,
     readings: payload.readings as Partial<Readings>,
+    panelCount: planned?.panelCount ?? null,
+    panelWattageW: planned?.panelWattageW ?? null,
+    systemSizeKw: planned ? Number(planned.systemSizeKw) : undefined,
   });
   const res = await db.inspection.updateMany({
     where: { id: existing.id, status: "PLANNED" },
@@ -323,7 +327,7 @@ export async function submitInspection(rawCode: string, form: FormData): Promise
 
 // ---- Super Admin edit ----
 
-const unitFieldsSchema = z.object({ label: short, model: short, serial: short, outputKw: short, checks: z.array(unitCheckSchema) });
+const unitFieldsSchema = z.object({ label: short, model: short, serial: short, ratedKw: short, outputKw: short, checks: z.array(unitCheckSchema) });
 const batteryFieldsSchema = z.object({ label: short, model: short, capacityKwh: short, voltageV: short, socPercent: short, tempC: short, checks: z.array(unitCheckSchema) });
 
 /** Everything a Super Admin may correct. Ticket details apply to any ticket; the rest only to a submitted one. */
@@ -365,10 +369,12 @@ export async function updateInspection(id: string, input: z.infer<typeof updateI
     const current = baseDTO(existing);
     let checklist = current.checklist ?? [];
     if (input.checklist) {
-      if (input.checklist.map((c) => c.id).sort().join() !== CHECKLIST_ITEMS.map((c) => c.id).sort().join()) throw new InspectionError("The checklist does not match. Reload and try again.");
-      checklist = CHECKLIST_ITEMS.map((def) => {
-        const e = input.checklist!.find((c) => c.id === def.id)!;
-        return { id: def.id, label: def.label, result: e.result, remark: e.remark };
+      const known = new Set<string>(CHECKLIST_ITEMS.map((c) => c.id));
+      if (input.checklist.some((c) => !known.has(c.id))) throw new InspectionError("The checklist does not match. Reload and try again.");
+      // Reports from before the design checks existed simply do not have those rows until someone answers them.
+      checklist = CHECKLIST_ITEMS.flatMap((def) => {
+        const e = input.checklist!.find((c) => c.id === def.id) ?? current.checklist?.find((c) => c.id === def.id);
+        return e ? [{ id: def.id, label: def.label, result: e.result, remark: e.remark }] : [];
       });
       data.checklist = checklist as unknown as Prisma.InputJsonValue;
     }
@@ -390,7 +396,15 @@ export async function updateInspection(id: string, input: z.infer<typeof updateI
       data.media = (current.media ?? []).filter((m) => !drop.has(m.url)) as unknown as Prisma.InputJsonValue;
     }
     // Score and status follow whatever the results now say.
-    const sc = scoreInspection({ checklist, inverters, batteries, readings });
+    const sc = scoreInspection({
+      checklist,
+      inverters,
+      batteries,
+      readings,
+      panelCount: input.panelCount !== undefined || "panelCount" in input ? input.panelCount ?? null : existing.panelCount,
+      panelWattageW: input.panelWattageW !== undefined || "panelWattageW" in input ? input.panelWattageW ?? null : existing.panelWattageW,
+      systemSizeKw: input.systemSizeKw !== undefined ? input.systemSizeKw : Number(existing.systemSizeKw),
+    });
     data.rating = sc.stars;
     data.overallStatus = sc.status;
   }
