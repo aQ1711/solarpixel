@@ -193,13 +193,13 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
               </div>
 
               {/* Facts */}
-              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 border-y py-2.5 md:grid-cols-5 print:grid-cols-5" style={{ borderColor: NAVY + "55" }}>
+              <dl className="mt-4 flex flex-wrap gap-2">
                 {facts.map((f) => (
-                  <div key={f.label} className="flex min-w-0 items-start gap-2">
-                    <f.icon className="mt-0.5 h-4 w-4 shrink-0" style={{ color: NAVY }} />
-                    <div className="min-w-0">
-                      <dt className="text-[11px] text-slate-500">{f.label}</dt>
-                      <dd className="text-sm font-bold leading-snug">{f.value}</dd>
+                  <div key={f.label} className={`flex min-w-0 flex-auto items-center gap-2 rounded-lg bg-slate-100 px-3 py-1.5 ${EXACT}`}>
+                    <f.icon className="h-4 w-4 shrink-0" style={{ color: NAVY }} />
+                    <div className="min-w-0 leading-tight">
+                      <dt className="text-[10px] text-slate-500">{f.label}</dt>
+                      <dd className="whitespace-nowrap text-[13px] font-bold">{f.value}</dd>
                     </div>
                   </div>
                 ))}
