@@ -1,4 +1,4 @@
-import { BatteryFull, Check, Cpu, Minus, PanelTop, ShieldAlert, ShieldCheck, TriangleAlert, Wrench, X, Zap, type LucideIcon } from "lucide-react";
+import { BatteryFull, Check, AudioWaveform, Grid2x2, Minus, ShieldAlert, ShieldCheck, TriangleAlert, Wrench, X, SunMedium, type LucideIcon } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { BrandMark } from "@/components/BrandMark";
 import { GalleryImage, GalleryProvider, PhotoMosaic, type GalleryPhoto } from "@/components/inspections/Gallery";
@@ -99,9 +99,9 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
     return INK;
   };
   const facts: { label: string; value: string; icon: LucideIcon }[] = [
-    { label: "System", value: `${data.systemSizeKw} kW`, icon: Zap },
-    ...(panels ? [{ label: "Panels", value: panels, icon: PanelTop }] : []),
-    { label: "Inverters", value: String(inverters.length || 1), icon: Cpu },
+    { label: "System", value: `${data.systemSizeKw} kW`, icon: SunMedium },
+    ...(panels ? [{ label: "Panels", value: panels, icon: Grid2x2 }] : []),
+    { label: "Inverters", value: String(inverters.length || 1), icon: AudioWaveform },
     { label: "Batteries", value: batteries.length ? String(batteries.length) : "None", icon: BatteryFull },
     ...(data.installerName ? [{ label: "Installer", value: data.installerName, icon: Wrench }] : []),
   ];
