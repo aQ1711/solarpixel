@@ -8,11 +8,14 @@ import {
   CHECKLIST_ITEMS,
   INVERTER_CHECKS,
   READING_FIELDS,
+  RECOMMENDATION_CATEGORIES,
+  RECOMMENDATION_LABEL,
   SHORT_LABEL,
   type BatteryUnit,
   type CheckResult,
   type InspectionDTO,
   type InverterUnit,
+  type Recommendation,
   type UnitCheck,
 } from "@/lib/inspections/checklist";
 
@@ -22,6 +25,13 @@ import {
  * and photo removal only once the ticket has been submitted. Score and status
  * are recalculated on the server after every save.
  */
+
+/** One-tap starting points; the admin edits the wording before saving. */
+const QUICK: Recommendation[] = [
+  { category: "WIRING", title: "Tidy and label the DB box wiring", detail: "Loose cables should be bundled, clipped and labelled so faults are quick and safe to trace." },
+  { category: "SAFETY", title: "Add surge protection and a lightning arrestor", detail: "Protects the inverters and battery from voltage spikes and lightning." },
+  { category: "SYSTEM", title: "New system", detail: "" },
+];
 
 const field = "h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm focus:border-violet-600 focus:outline-none focus:ring-2 focus:ring-violet-200";
 const RESULTS: { v: CheckResult; label: string }[] = [
@@ -81,6 +91,7 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
   const [readings, setReadings] = useState<Record<string, string>>({ ...(data.readings ?? {}) } as Record<string, string>);
   const [inspectorName, setInspectorName] = useState(data.inspectorName ?? "");
   const [notes, setNotes] = useState(data.notes ?? "");
+  const [recs, setRecs] = useState<Recommendation[]>(data.recommendations ?? []);
   const [removed, setRemoved] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +119,7 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
     setError(null);
     const body: Record<string, unknown> = { ...details };
     if (completed) {
-      Object.assign(body, { checklist, inverters, batteries, readings, inspectorName, notes });
+      Object.assign(body, { checklist, inverters, batteries, readings, inspectorName, notes, recommendations: recs.filter((x) => x.title.trim()) });
       if (removed.length) body.removeMedia = removed;
     }
     try {
@@ -224,6 +235,34 @@ export function EditPanel({ data, onSaved, onClose }: { data: InspectionDTO; onS
               Inspector note
               <textarea className={`${field} h-24 py-2`} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
             </label>
+          </div>
+
+          <p className="mb-1 mt-5 text-xs font-semibold uppercase tracking-wide text-stone-500">Recommendations for the customer</p>
+          {recs.map((x, i) => (
+            <div key={i} className="mb-2 grid gap-2 rounded-lg border border-stone-200 p-2 sm:grid-cols-[9rem_1fr_auto]">
+              <select className={field} value={x.category} onChange={(e) => setRecs(recs.map((y, j) => (j === i ? { ...y, category: e.target.value as Recommendation["category"] } : y)))}>
+                {RECOMMENDATION_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {RECOMMENDATION_LABEL[c]}
+                  </option>
+                ))}
+              </select>
+              <input className={field} placeholder="Title, for example: Tidy and label the DB box wiring" maxLength={120} value={x.title} onChange={(e) => setRecs(recs.map((y, j) => (j === i ? { ...y, title: e.target.value } : y)))} />
+              <button type="button" aria-label="Remove recommendation" onClick={() => setRecs(recs.filter((_, j) => j !== i))} className="flex h-10 w-10 items-center justify-center rounded-lg text-red-700 hover:bg-red-50">
+                <Trash2 className="h-4 w-4" />
+              </button>
+              <textarea className={`${field} h-20 py-2 sm:col-span-3`} placeholder="Why, and what to do (optional)" maxLength={600} value={x.detail} onChange={(e) => setRecs(recs.map((y, j) => (j === i ? { ...y, detail: e.target.value } : y)))} />
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={recs.length >= 20} onClick={() => setRecs([...recs, { category: "WIRING", title: "", detail: "" }])} className="flex h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50">
+              <Plus className="h-4 w-4" /> Add recommendation
+            </button>
+            {QUICK.map((q) => (
+              <button key={q.title} type="button" disabled={recs.length >= 20} onClick={() => setRecs([...recs, q])} className="h-10 rounded-lg bg-stone-100 px-3 text-xs font-medium text-stone-700 hover:bg-stone-200 disabled:opacity-50">
+                + {q.title}
+              </button>
+            ))}
           </div>
 
           {photos.length > 0 && (

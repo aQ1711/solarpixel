@@ -10,6 +10,7 @@ import {
   INVERTER_CHECKS,
   PRIORITY_LABEL,
   PRIORITY_RANK,
+  RECOMMENDATION_LABEL,
   READING_FIELDS,
   READING_SHORT,
   SHORT_LABEL,
@@ -256,6 +257,28 @@ export function ReportView({ data, whatsappHref }: { data: InspectionDTO; whatsa
                   </ol>
                 )}
               </Section>
+
+              {/* What we suggest next, written by the Super Admin */}
+              {(data.recommendations ?? []).length > 0 && (
+                <Section label="Our recommendations">
+                  <ol className="space-y-2">
+                    {(data.recommendations ?? []).map((x, i) => (
+                      <li key={i} className={`flex gap-3 rounded-lg border px-3.5 py-3 ${EXACT} ${KEEP}`} style={{ background: "#E6F5EF", borderColor: "#A7DCC9" }}>
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold text-white" style={{ background: TEAL }}>
+                          {i + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: TEAL }}>
+                            {RECOMMENDATION_LABEL[x.category]}
+                          </p>
+                          <p className="text-[15px] font-bold leading-snug">{x.title}</p>
+                          {x.detail && <p className="mt-0.5 text-sm text-slate-700">{x.detail}</p>}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </Section>
+              )}
 
               {/* Site checks run across the page in rows, so nothing is left as empty column space */}
               <Section label="Site checks" className={KEEP}>
