@@ -181,6 +181,22 @@ export interface InspectionMedia {
   isVideo: boolean;
 }
 
+export type RecommendationCategory = "WIRING" | "SYSTEM" | "SAFETY" | "UPGRADE" | "OTHER";
+export const RECOMMENDATION_CATEGORIES: RecommendationCategory[] = ["WIRING", "SYSTEM", "SAFETY", "UPGRADE", "OTHER"];
+export const RECOMMENDATION_LABEL: Record<RecommendationCategory, string> = {
+  WIRING: "Wiring",
+  SYSTEM: "New system",
+  SAFETY: "Safety",
+  UPGRADE: "Upgrade",
+  OTHER: "Other",
+};
+
+export interface Recommendation {
+  category: RecommendationCategory;
+  title: string;
+  detail: string;
+}
+
 export interface InspectionDTO {
   id: string;
   ticketCode: string;
@@ -204,6 +220,7 @@ export interface InspectionDTO {
   media: InspectionMedia[] | null;
   inverters: InverterUnit[] | null;
   batteries: BatteryUnit[] | null;
+  recommendations: Recommendation[] | null;
   completedAt: string | null;
   createdAt: string;
 }

@@ -13,6 +13,7 @@ import {
   BATTERY_CHECKS,
   INVERTER_CHECKS,
   type BatteryUnit,
+  type Recommendation,
   type InverterUnit,
   type ChecklistEntry,
   type InspectionDTO,
@@ -101,6 +102,7 @@ function baseDTO(r: Row): InspectionDTO {
     media: (r.media as unknown as InspectionMedia[] | null) ?? null,
     inverters: (r.inverters as unknown as InverterUnit[] | null) ?? null,
     batteries: (r.batteries as unknown as BatteryUnit[] | null) ?? null,
+    recommendations: (r.recommendations as unknown as Recommendation[] | null) ?? null,
     completedAt: r.completedAt?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
   };
@@ -332,6 +334,10 @@ export const updateInspectionSchema = createInspectionSchema.partial().extend({
   readings: z.partialRecord(z.enum(READING_KEYS), z.string().trim().max(40)).optional(),
   inspectorName: z.string().trim().min(2, "Enter the inspector name").max(80).optional(),
   notes: z.string().trim().max(2000).optional(),
+  recommendations: z
+    .array(z.object({ category: z.enum(["WIRING", "SYSTEM", "SAFETY", "UPGRADE", "OTHER"]), title: z.string().trim().min(2, "Give each recommendation a title").max(120), detail: z.string().trim().max(600).default("") }))
+    .max(20, "Too many recommendations")
+    .optional(),
   /** Photo URLs to take off the report (the files stay in storage). */
   removeMedia: z.array(z.string()).max(80).optional(),
 });
@@ -341,7 +347,7 @@ export async function updateInspection(id: string, input: z.infer<typeof updateI
   const existing = await db.inspection.findUnique({ where: { id } });
   if (!existing) throw new InspectionError("Inspection not found.", 404);
   const completed = existing.status === "COMPLETED";
-  const reportFields = [input.checklist, input.inverters, input.batteries, input.readings, input.inspectorName, input.notes, input.removeMedia];
+  const reportFields = [input.checklist, input.inverters, input.batteries, input.readings, input.inspectorName, input.notes, input.removeMedia, input.recommendations];
   if (!completed && reportFields.some((f) => f !== undefined)) throw new InspectionError("This ticket has not been submitted yet, so only its details can be edited.");
 
   const data: Prisma.InspectionUpdateInput = {};
@@ -376,6 +382,7 @@ export async function updateInspection(id: string, input: z.infer<typeof updateI
     if (input.batteries) data.batteries = batteries as unknown as Prisma.InputJsonValue;
     const readings = (input.readings ?? current.readings ?? {}) as Partial<Readings>;
     if (input.readings) data.readings = readings as unknown as Prisma.InputJsonValue;
+    if (input.recommendations) data.recommendations = input.recommendations as unknown as Prisma.InputJsonValue;
     if (input.inspectorName !== undefined) data.inspectorName = input.inspectorName;
     if (input.notes !== undefined) data.notes = input.notes || null;
     if (input.removeMedia?.length) {

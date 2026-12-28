@@ -1513,6 +1513,8 @@ model Inspection {
   // batteries: [{ label, model, capacityKwh, voltageV, socPercent, tempC, checks: [...] }]; [] = no battery installed
   inverters     Json?
   batteries     Json?
+  // recommendations: [{ category: "WIRING" | "SYSTEM" | "SAFETY" | "UPGRADE" | "OTHER", title, detail }], written by the Super Admin
+  recommendations Json?
   completedAt   DateTime?
 
   createdAt DateTime @default(now())
